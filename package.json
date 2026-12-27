@@ -18,10 +18,12 @@
     "dev": "npm run start:server",
     "dev:web": "npm run dev -w @wolf/web",
     "build:web": "npm run build -w @wolf/web",
-    "avatars": "tsx scripts/prepare-avatars.ts"
+    "avatars": "tsx scripts/prepare-avatars.ts",
+    "smoke:ui": "tsx scripts/smoke-ui.ts"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
+    "playwright-core": "^1.49.1",
     "sharp": "^0.35.6",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
