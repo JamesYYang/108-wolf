@@ -52,6 +52,21 @@ describe('WsServer 真实 WebSocket 联机集成测试', () => {
       const joined2 = c2.messages.filter(m => m.type === 'joined').pop() as Extract<ServerMessage, { type: 'joined' }>;
       expect(joined2.roomCode).toBe(roomCode);
 
+      await viWait(() => c2.messages.some(m => m.type === 'room_state' && m.members.length >= 2));
+      const c1JoinedIdx = c1.messages.findIndex(m => m.type === 'joined');
+      const c1StateIdx = c1.messages.findIndex(m => m.type === 'room_state');
+      const c2JoinedIdx = c2.messages.findIndex(m => m.type === 'joined');
+      const c2StateIdx = c2.messages.findIndex(m => m.type === 'room_state');
+      expect(c1JoinedIdx).toBeGreaterThanOrEqual(0);
+      expect(c1StateIdx).toBeGreaterThan(c1JoinedIdx);
+      expect(c2JoinedIdx).toBeGreaterThanOrEqual(0);
+      expect(c2StateIdx).toBeGreaterThan(c2JoinedIdx);
+      expect(c2.messages.some(m => m.type === 'room_state' && m.members.length >= 2)).toBe(true);
+
+      const c1ErrCount = c1.messages.filter(m => m.type === 'error').length;
+      c1.ws.send('x'.repeat(9000));
+      await viWait(() => c1.messages.filter(m => m.type === 'error').length > c1ErrCount);
+
       const extras = Array.from({ length: 5 }, () => connectClient(port));
       await Promise.all(extras.map(e => e.ready));
       for (let i = 0; i < 4; i++) extras[i].send({ type: 'join_room', roomCode });
@@ -68,6 +83,13 @@ describe('WsServer 真实 WebSocket 联机集成测试', () => {
       const v2 = (c2.messages.filter(m => m.type === 'view').pop() as Extract<ServerMessage, { type: 'view' }>).view;
       expect(v1.seatId).not.toBe(v2.seatId);
       expect(v1.seats).toHaveLength(6);
+      for (const v of [v1, v2]) {
+        const seatsJson = JSON.stringify(v.seats);
+        expect(seatsJson).not.toContain('"role"');
+        expect(seatsJson).not.toContain('"isHuman"');
+        expect(seatsJson).not.toContain('"playerId"');
+      }
+      expect(v1.me.role).toBeTruthy();
 
       c1.send({ type: 'action', action: { type: 'vote', targetSeat: 999999 } });
       const token2 = joined2.playerToken;

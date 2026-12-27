@@ -78,7 +78,14 @@ export class WsServer {
     const port = this.opts.port ?? 3001;
     const host = this.opts.host || '0.0.0.0';
     return new Promise<number>((resolve, reject) => {
-      const onError = (err: Error) => reject(err);
+      const onError = (err: Error) => {
+        if (this.heartbeat) {
+          clearInterval(this.heartbeat);
+          this.heartbeat = null;
+        }
+        try { this.wss.close(); } catch { /* ignore */ }
+        reject(err);
+      };
       this.httpServer.once('error', onError);
       this.httpServer.listen(port, host, () => {
         this.httpServer.off('error', onError);
@@ -296,20 +303,20 @@ export class WsServer {
       const entry = this.createRoom(roomCode);
       const token = randomUUID();
       this.attachSocket(ws, entry, roomCode, token);
-      if (!entry.session.addPlayer(token)) {
-        this.sendError(ws, '房间人数已满');
-        return;
-      }
-      if (msg.boardSize !== entry.session.getBoardSize()) {
-        entry.session.setOptions(token, { boardSize: msg.boardSize });
-      }
       this.send(ws, {
         type: 'joined',
         roomCode,
         playerToken: token,
-        isHost: entry.session.getHostPlayerId() === token,
-        seatId: entry.session.getSeatForPlayer(token),
+        isHost: true,
+        seatId: null,
       });
+      if (!entry.session.addPlayer(token)) {
+        this.sendError(ws, '房间人数已满');
+        return;
+      }
+      if (msg.boardSize !== 9) {
+        entry.session.setOptions(token, { boardSize: msg.boardSize });
+      }
       return;
     }
 
@@ -321,11 +328,6 @@ export class WsServer {
       }
       if (this.handleJoinErrors(ws, entry.session)) return;
       const token = randomUUID();
-      this.detachSocket(ws);
-      if (!entry.session.addPlayer(token)) {
-        this.sendError(ws, '房间人数已满');
-        return;
-      }
       this.attachSocket(ws, entry, msg.roomCode, token);
       this.send(ws, {
         type: 'joined',
@@ -334,6 +336,10 @@ export class WsServer {
         isHost: entry.session.getHostPlayerId() === token,
         seatId: entry.session.getSeatForPlayer(token),
       });
+      if (!entry.session.addPlayer(token)) {
+        this.sendError(ws, '房间人数已满');
+        return;
+      }
       return;
     }
 
@@ -345,7 +351,6 @@ export class WsServer {
       }
       const pid = msg.playerToken;
       this.attachSocket(ws, entry, msg.roomCode, pid);
-      entry.session.setConnected(pid, true);
       this.send(ws, {
         type: 'joined',
         roomCode: msg.roomCode,
@@ -353,6 +358,7 @@ export class WsServer {
         isHost: entry.session.getHostPlayerId() === pid,
         seatId: entry.session.getSeatForPlayer(pid),
       });
+      entry.session.setConnected(pid, true);
       entry.session.reconnectPlayer(pid);
       return;
     }
