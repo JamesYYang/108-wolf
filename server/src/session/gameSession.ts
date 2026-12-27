@@ -65,6 +65,7 @@ export class GameSession {
   private judgeChain: Promise<void> = Promise.resolve();
   private judgeCooldownMap = new Map<string, number>();
   private fallbacks = 0;
+  private baselineUsage = { promptTokens: 0, completionTokens: 0, calls: 0 };
   private gameOverHandled = false;
   private lastGameOverSummary: GameOverSummaryData | null = null;
 
@@ -188,6 +189,7 @@ export class GameSession {
     this.freeTalkPlanKey = null;
     this.publicCursor = 0;
 
+    this.baselineUsage = this.readGatewayUsage();
     this.engine = new GameEngine({
       boardSize: this.boardSize,
       humans: this.members.map(m => ({ playerId: m.playerId })),
@@ -437,19 +439,15 @@ export class GameSession {
       }
     }
 
-    const baseUsage = this.llm instanceof LLMGateway
-      ? this.llm.getUsage()
-      : this.llm instanceof FakeLLMClient
-        ? this.llm.usage
-        : { promptTokens: 0, completionTokens: 0, calls: 0 };
+    const curUsage = this.readGatewayUsage();
 
     const baseSummary: GameOverSummaryData = {
       reveal,
       diaries,
       usage: {
-        promptTokens: baseUsage.promptTokens,
-        completionTokens: baseUsage.completionTokens,
-        calls: baseUsage.calls,
+        promptTokens: Math.max(0, curUsage.promptTokens - this.baselineUsage.promptTokens),
+        completionTokens: Math.max(0, curUsage.completionTokens - this.baselineUsage.completionTokens),
+        calls: Math.max(0, curUsage.calls - this.baselineUsage.calls),
         fallbacks: this.fallbacks,
       },
       comment: '胜负已分，公孙胜正在掐指复盘，判词即刻呈上……',
@@ -491,9 +489,16 @@ export class GameSession {
     }
   }
 
-  private isFresh(gen: number, phase: string, deadline: number | null): boolean {
+  private readGatewayUsage(): { promptTokens: number; completionTokens: number; calls: number } {
+    if (this.llm instanceof LLMGateway) return { ...this.llm.getUsage() };
+    if (this.llm instanceof FakeLLMClient) return { ...this.llm.usage };
+    return { promptTokens: 0, completionTokens: 0, calls: 0 };
+  }
+
+  private isFresh(gen: number, phase: string, deadline: number | null, seat?: number): boolean {
     return !this.disposed && gen === this.roundId && this.engine !== null &&
-      this.engine.getPhase() === phase && this.engine.getDeadline() === deadline;
+      this.engine.getPhase() === phase && this.engine.getDeadline() === deadline &&
+      (seat === undefined || this.isAICtrl(seat));
   }
 
   private launchAi(key: string, work: () => Promise<void>): void {
@@ -527,7 +532,7 @@ export class GameSession {
         const key = gen + ':' + phase + ':' + s.seat + ':' + deadline;
         this.launchAi(key, async () => {
           if (this.turnDelayMs > 0) await sleep(this.turnDelayMs);
-          if (!this.isFresh(gen, phase, deadline)) return;
+          if (!this.isFresh(gen, phase, deadline, s.seat)) return;
           let targetSeat: number;
           let chat = '';
           try {
@@ -535,12 +540,13 @@ export class GameSession {
             targetSeat = r.targetSeat;
             chat = r.chat;
           } catch {
-            if (!this.isFresh(gen, phase, deadline)) return;
+            if (!this.isFresh(gen, phase, deadline, s.seat)) return;
             targetSeat = fallbackWolfTarget(eng.getViewFor(s.seat), s.seat, this.rng);
             this.fallbacks++;
           }
-          if (!this.isFresh(gen, phase, deadline)) return;
+          if (!this.isFresh(gen, phase, deadline, s.seat)) return;
           if (chat) eng.submitAction(s.seat, { type: 'wolf_chat', text: chat }, Date.now());
+          if (!this.isFresh(gen, phase, deadline, s.seat)) return;
           const nowWv = eng.getViewFor(s.seat).me.wolfVotes || {};
           if (eng.getPhase() === 'NIGHT_WOLF' && !Object.prototype.hasOwnProperty.call(nowWv, s.seat)) {
             eng.submitAction(s.seat, { type: 'wolf_kill', targetSeat }, Date.now());
@@ -561,35 +567,37 @@ export class GameSession {
         const key = gen + ':' + phase + ':' + seat + ':' + deadline;
         this.launchAi(key, async () => {
           if (this.turnDelayMs > 0) await sleep(this.turnDelayMs);
-          if (!this.isFresh(gen, phase, deadline)) return;
+          if (!this.isFresh(gen, phase, deadline, seat)) return;
           const view = eng.getViewFor(seat);
           if (phase === 'NIGHT_SEER') {
             let action: PlayerAction;
             try {
               action = { type: 'seer_check', targetSeat: (await this.getAgent(seat).seerNight(view)).targetSeat };
             } catch {
-              if (!this.isFresh(gen, phase, deadline)) return;
+              if (!this.isFresh(gen, phase, deadline, seat)) return;
               action = { type: 'seer_check', targetSeat: fallbackSeerTarget(view, seat, this.rng) };
               this.fallbacks++;
             }
-            if (this.isFresh(gen, phase, deadline)) eng.submitAction(seat, action, Date.now());
+            if (this.isFresh(gen, phase, deadline, seat)) eng.submitAction(seat, action, Date.now());
           } else if (phase === 'NIGHT_WITCH') {
             let action: PlayerAction = { type: 'witch_action', useAntidote: false, poisonTarget: null };
             try {
               const w = await this.getAgent(seat).witchNight(view);
               action = { type: 'witch_action', useAntidote: w.useAntidote, poisonTarget: w.poisonTarget };
             } catch {
+              if (!this.isFresh(gen, phase, deadline, seat)) return;
               this.fallbacks++;
             }
-            if (this.isFresh(gen, phase, deadline)) eng.submitAction(seat, action, Date.now());
+            if (this.isFresh(gen, phase, deadline, seat)) eng.submitAction(seat, action, Date.now());
           } else {
             let target: number | null = null;
             try {
               target = (await this.getAgent(seat).hunterShoot(view)).targetSeat;
             } catch {
+              if (!this.isFresh(gen, phase, deadline, seat)) return;
               this.fallbacks++;
             }
-            if (this.isFresh(gen, phase, deadline)) eng.submitAction(seat, { type: 'hunter_shoot', targetSeat: target }, Date.now());
+            if (this.isFresh(gen, phase, deadline, seat)) eng.submitAction(seat, { type: 'hunter_shoot', targetSeat: target }, Date.now());
           }
         });
       }
@@ -602,19 +610,20 @@ export class GameSession {
       const key = gen + ':' + phase + ':' + speaker + ':' + deadline;
       this.launchAi(key, async () => {
         if (this.turnDelayMs > 0) await sleep(this.turnDelayMs);
-        if (!this.isFresh(gen, phase, deadline)) return;
+        if (!this.isFresh(gen, phase, deadline, speaker)) return;
         const label = phase === 'LAST_WORDS' ? '遗言' : phase === 'PK_SPEECH' ? 'PK 拉票发言' : '白天正式发言';
         let text = '';
         try {
           text = (await this.getAgent(speaker).speech(eng.getViewFor(speaker), label)).text;
         } catch {
+          if (!this.isFresh(gen, phase, deadline, speaker)) return;
           text = fallbackSpeech(eng.getViewFor(speaker), this.rng);
           this.fallbacks++;
         }
-        if (!text || !this.isFresh(gen, phase, deadline)) return;
+        if (!text || !this.isFresh(gen, phase, deadline, speaker)) return;
         if (eng.getViewFor(speaker).currentSpeakerSeat !== speaker) return;
         await this.streamText(speaker, 'speech', text, gen);
-        if (!this.isFresh(gen, phase, deadline)) return;
+        if (!this.isFresh(gen, phase, deadline, speaker) || !this.isAICtrl(speaker)) return;
         if (eng.getViewFor(speaker).currentSpeakerSeat !== speaker) return;
         eng.submitAction(speaker, { type: 'speech_submit', text }, Date.now());
       });
@@ -630,18 +639,20 @@ export class GameSession {
         const key = gen + ':' + phase + ':' + s.seat + ':' + deadline;
         this.launchAi(key, async () => {
           if (this.turnDelayMs > 0) await sleep(this.turnDelayMs);
-          if (!this.isFresh(gen, phase, deadline)) return;
+          if (!this.isFresh(gen, phase, deadline, s.seat)) return;
           const v = eng.getViewFor(s.seat);
           if (v.me.myVoteSubmitted) return;
           let target: number | null = null;
           try {
             target = (await this.getAgent(s.seat).vote(v)).targetSeat;
           } catch {
+            if (!this.isFresh(gen, phase, deadline, s.seat)) return;
             target = fallbackVote(eng.getViewFor(s.seat), s.seat, this.rng);
             this.fallbacks++;
           }
-          if (!this.isFresh(gen, phase, deadline)) return;
+          if (!this.isFresh(gen, phase, deadline, s.seat)) return;
           if (eng.getViewFor(s.seat).me.myVoteSubmitted) return;
+          if (!this.isFresh(gen, phase, deadline, s.seat)) return;
           eng.submitAction(s.seat, { type: 'vote', targetSeat: target }, Date.now());
         });
       }
@@ -674,9 +685,9 @@ export class GameSession {
     try {
       const r = await this.getAgent(seat).freeTalk(eng.getViewFor(seat));
       if (!r.shouldSpeak || !r.text) return;
-      if (this.disposed || gen !== this.roundId || eng.getPhase() !== 'FREE_TALK') return;
+      if (this.disposed || gen !== this.roundId || eng.getPhase() !== 'FREE_TALK' || !this.isAICtrl(seat)) return;
       await this.streamText(seat, 'chat', r.text, gen);
-      if (this.disposed || gen !== this.roundId || eng.getPhase() !== 'FREE_TALK') return;
+      if (this.disposed || gen !== this.roundId || eng.getPhase() !== 'FREE_TALK' || !this.isAICtrl(seat)) return;
       eng.submitChat(seat, r.text, Date.now());
       this.afterEngineStep();
     } catch {

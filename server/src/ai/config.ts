@@ -5,13 +5,15 @@ import { FakeLLMClient } from './fakeLLM';
 export function buildLLMClientFromEnv(env: NodeJS.ProcessEnv = process.env): { client: LLMClient; mode: 'live' | 'local-fallback' } {
   const apiKey = env.LLM_API_KEY?.trim();
   if (apiKey) {
+    const n = Number(env.LLM_CONCURRENCY || 4);
+    const concurrency = Number.isInteger(n) && n >= 1 ? n : 4;
     return {
       mode: 'live',
       client: new LLMGateway({
         apiKey,
         baseUrl: (env.LLM_BASE_URL || 'https://api.deepseek.com').trim(),
         model: (env.LLM_MODEL || 'deepseek-chat').trim(),
-        concurrency: Number(env.LLM_CONCURRENCY || 4),
+        concurrency,
       }),
     };
   }

@@ -2,6 +2,8 @@ import { describe, it, expect, vi } from 'vitest';
 import type { PlayerAction, PlayerView, ServerMessage } from '@wolf/shared';
 import { FakeLLMClient } from '../src/ai/fakeLLM';
 import { GameSession } from '../src/session/gameSession';
+import { createRng } from '../src/engine/random';
+import type { GameEngine } from '../src/engine/GameEngine';
 
 function extractArr(user: string, label: string): number[] {
   const m = new RegExp(label + '=(\\[[^\\]]*\\])').exec(user);
@@ -237,4 +239,71 @@ describe('GameSession 联机与 AI 编排', () => {
 
     session.dispose();
   });
+
+  it('重连收回控制权后，在途 AI 狼人托管结果被丢弃（不代本人刀人或发狼聊）', async () => {
+    let matched: (() => Promise<void>) | null = null;
+    for (let seed = 1; seed <= 50 && !matched; seed++) {
+      let p1Seat = -1;
+      let resolveWolf!: (s: string) => void;
+      const p = new Promise<string>(r => { resolveWolf = r; });
+      let wolfCallStarted = false;
+      const llm = new FakeLLMClient(req => {
+        if (req.user.includes('AI_WOLF_NIGHT')) {
+          if (p1Seat > 0 && req.system.includes('你是座位 ' + p1Seat + ' 号玩家')) {
+            wolfCallStarted = true;
+            return p;
+          }
+          // 其他 AI 狼队友保持未决，避免推进夜晚阶段或污染狼聊
+          return new Promise<string>(() => {});
+        }
+        if (!req.json) return '收到';
+        return '{}';
+      });
+      const p1Views: PlayerView[] = [];
+      const session = new GameSession({
+        roomCode: '333444',
+        llm,
+        rng: createRng(seed),
+        timers: { nightMs: 15000, speechMs: 15000, voteMs: 15000, freeTalkMs: 2000 },
+        streamDelayMs: 0,
+        turnDelayMs: 30,
+        callbacks: {
+          sendToPlayer: (pid, msg) => { if (pid === 'p1' && msg.type === 'view') p1Views.push(structuredClone(msg.view)); },
+          broadcast: () => {},
+        },
+      });
+      session.addPlayer('p1');
+      session.setConnected('p1', false);
+      session.startGame('p1');
+      p1Seat = session.getSeatForPlayer('p1')!;
+      const eng = (session as unknown as { engine: GameEngine | null }).engine!;
+      const v = eng.getViewFor(p1Seat);
+      if (v.phase !== 'NIGHT_WOLF' || v.me.role !== 'wolf') {
+        session.dispose();
+        continue;
+      }
+      const targetSeat = v.seats.find(s => s.alive && s.seat !== p1Seat && !(v.me.wolfMates || []).includes(s.seat))!.seat;
+      matched = async () => {
+        try {
+          await vi.waitFor(() => { expect(wolfCallStarted).toBe(true); }, { timeout: 3000 });
+          session.reconnectPlayer('p1');
+          expect(session.isPlayerConnected('p1')).toBe(true);
+          resolveWolf(JSON.stringify({ chat: 'AI代聊标记XYZ', targetSeat, innerThought: 'ai' }));
+          await new Promise(r => setTimeout(r, 150));
+          const latest = p1Views[p1Views.length - 1];
+          expect(latest).toBeDefined();
+          expect(Object.prototype.hasOwnProperty.call(latest.me.wolfVotes || {}, p1Seat)).toBe(false);
+          expect(JSON.stringify(latest.me.wolfChat || [])).not.toContain('AI代聊标记XYZ');
+          // 本人显式操作仍正常工作
+          session.submitHumanAction('p1', { type: 'wolf_chat', text: '本人手动发言ABC' });
+          const afterManual = p1Views[p1Views.length - 1];
+          expect(JSON.stringify(afterManual.me.wolfChat || [])).toContain('本人手动发言ABC');
+        } finally {
+          session.dispose();
+        }
+      };
+    }
+    expect(matched).not.toBeNull();
+    await matched!();
+  }, 10000);
 });

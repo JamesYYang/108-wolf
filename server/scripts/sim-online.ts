@@ -16,9 +16,7 @@ const humanCount = Math.min(boardSize - 1, Math.max(1, argVal('humans', 1)));
 const rng = createRng(Date.now());
 
 // 模拟 humanCount 个真人客户端（每人收到 view 后按简单策略自动出牌，同时把 AI 发言打印到控制台）
-const inboxes = new Map<string, ServerMessage[]>();
 const pids = Array.from({ length: humanCount }, (_, i) => 'human-' + (i + 1));
-pids.forEach(p => inboxes.set(p, []));
 
 function simpleHumanAction(view: PlayerView): PlayerAction | null {
   const others = view.seats.filter(s => s.alive && s.seat !== view.seatId);
@@ -50,8 +48,6 @@ let done = false;
 let finishTimer: ReturnType<typeof setTimeout> | null = null;
 
 function recordAndPrint(pid: string, msg: ServerMessage): void {
-  if (!inboxes.has(pid)) return;
-  inboxes.get(pid)!.push(msg);
   if (pid !== pids[0]) return;
   if (msg.type === 'stream' && msg.kind === 'judge') {
     process.stdout.write(msg.done ? '\n' : msg.text);
@@ -118,24 +114,6 @@ for (const pid of pids) session.addPlayer(pid);
 // 只有 p1 是房主：固定 boardSize 已由 GameSession 默认 9，先切板子再开
 session.setOptions(pids[0], { boardSize });
 session.startGame(pids[0]);
-
-const timer = setInterval(() => {
-  const last = [...inboxes.values()][0];
-  const overs = last.filter(m => m.type === 'game_over') as Extract<ServerMessage, { type: 'game_over' }>[];
-  if (overs.length > 0) {
-    clearInterval(timer);
-    done = true;
-    const latest = overs[overs.length - 1];
-    console.log('\n===== 真身揭晓 =====');
-    for (const r of latest.reveal) {
-      console.log(r.seat + '号 -> ' + (r.isHuman ? '真人' : 'AI  ') + '，身份=' + r.role);
-    }
-    console.log('LLM 用量与兜底统计:', JSON.stringify(latest.usage));
-    console.log('公孙胜终局点评:', latest.comment);
-    session.dispose();
-    process.exit(0);
-  }
-}, 300);
 
 setTimeout(() => {
   if (!done) {

@@ -61,7 +61,7 @@ export class WsServer {
 
   start(): Promise<number> {
     this.httpServer = http.createServer((req, res) => this.handleHttp(req, res));
-    this.wss = new WebSocketServer({ server: this.httpServer });
+    this.wss = new WebSocketServer({ server: this.httpServer, maxPayload: 16 * 1024 });
     this.wss.on('connection', ws => this.onConnection(ws));
 
     this.heartbeat = setInterval(() => {
