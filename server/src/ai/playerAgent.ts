@@ -59,6 +59,7 @@ export class PlayerAgent {
       '【你的私密小本本（历史判断与策略笔记）】' + this.memoryNotes,
       '【最近公开事件记录】\n' + formatRecentEvents(view.publicEvents, view.seats, 18),
       '当前阶段: ' + view.phase + '，第 ' + view.day + ' 天，当前发言人: ' + (view.currentSpeakerSeat ?? '无') + '，平票候选: ' + JSON.stringify(view.pkCandidates),
+      '【当前可用座位号参考】存活座位=' + JSON.stringify(view.seats.filter(s => s.alive).map(s => s.seat)) + '；狼队友=' + JSON.stringify(view.me.wolfMates || []) + '；PK候选=' + JSON.stringify(view.pkCandidates),
     ].join('\n');
   }
 
@@ -145,6 +146,7 @@ export class PlayerAgent {
     const v = await this.askJson(view, 'AI_SPEECH',
       '现在轮到你在「' + occasionLabel + '」发言。请结合你的底牌、已知信息、前面人的发言和你的梁山人设发言（80~150字，自然口语，像真人桌游玩家，不要背书）。策略提示：好人可分析逻辑、适度跳身份报信息或藏身份；狼人可表水、带节奏、悍跳或搅浑水，但发言中绝不能暴露狼队友真实身份给好人（除非你决定悍跳卖队友）。JSON：{"speech":"公开发言内容","innerThought":"你的真实想法"}', schema);
     const text = v.speech.trim().slice(0, 200);
+    if (!text) throw new Error('空白发言');
     this.pushThought(view, 'speech', v.innerThought);
     return { text, innerThought: v.innerThought };
   }
