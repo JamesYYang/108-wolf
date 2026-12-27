@@ -14,9 +14,10 @@ export function App() {
   useEffect(() => {
     const url = new URL(window.location.href);
     if (state.entered && state.roomCode) url.searchParams.set('room', state.roomCode);
+    else if (initialRoomCode) url.searchParams.set('room', initialRoomCode);
     else url.searchParams.delete('room');
     window.history.replaceState(null, '', url.pathname + url.search + url.hash);
-  }, [state.entered, state.roomCode]);
+  }, [state.entered, state.roomCode, initialRoomCode]);
 
   return (
     <div className="app-shell">

@@ -33,6 +33,7 @@ export interface ClientGameState {
   lastJudgeText: string;
   gameOver: GameOverSummaryData | null;
   errorBanner: string | null;
+  syncedEventCount: number;
 }
 
 export const initialClientState: ClientGameState = {
@@ -53,6 +54,7 @@ export const initialClientState: ClientGameState = {
   lastJudgeText: '',
   gameOver: null,
   errorBanner: null,
+  syncedEventCount: 0,
 };
 
 const FEED_LIMIT = 400;
@@ -85,6 +87,31 @@ function systemLineFor(e: PublicEvent): { text: string; tone: 'normal' | 'danger
     case 'GAME_OVER': return { text: (e.winner === 'wolf' ? '狼人阵营' : '好人阵营') + '获胜：' + e.reason, tone: 'gold' };
     default: return null;
   }
+}
+
+function eventsToFeed(events: PublicEvent[]): {
+  items: FeedItem[];
+  speechSeats: Set<number>;
+  chatEvents: { seat: number; text: string }[];
+} {
+  const items: FeedItem[] = [];
+  const speechSeats = new Set<number>();
+  const chatEvents: { seat: number; text: string }[] = [];
+  for (const e of events) {
+    if (e.type === 'SPEECH') {
+      items.push({ id: nextId(), type: 'speech', seat: e.seat, kind: e.kind, text: e.text });
+      speechSeats.add(e.seat);
+    } else if (e.type === 'CHAT') {
+      items.push({ id: nextId(), type: 'chat', seat: e.seat, text: e.text });
+      chatEvents.push({ seat: e.seat, text: e.text });
+    } else if (e.type === 'JUDGE_QA') {
+      items.push({ id: nextId(), type: 'qa', questionSeat: e.questionSeat, question: e.question, answer: e.answer });
+    } else {
+      const line = systemLineFor(e);
+      if (line) items.push({ id: nextId(), type: 'system', text: line.text, tone: line.tone });
+    }
+  }
+  return { items, speechSeats, chatEvents };
 }
 
 export function applyLocalReset(state: ClientGameState): ClientGameState {
@@ -123,29 +150,46 @@ export function reduceServerMessage(state: ClientGameState, msg: ServerMessage, 
         judgeLive: backToLobby ? null : state.judgeLive,
         lastJudgeText: backToLobby ? '' : state.lastJudgeText,
         gameOver: backToLobby ? null : state.gameOver,
+        syncedEventCount: msg.status === 'LOBBY' ? 0 : state.syncedEventCount,
       };
     }
     case 'view': {
-      return { ...state, view: msg.view, status: msg.view.phase === 'GAME_OVER' ? 'GAME_OVER' : 'PLAYING' };
+      const all = msg.view.publicEvents;
+      let start = state.syncedEventCount;
+      if (start > all.length) start = 0;
+      const { items: missedItems, speechSeats: missedSpeechSeats } = eventsToFeed(all.slice(start));
+      const speaker = msg.view.currentSpeakerSeat;
+      const keepSpeakerStream =
+        (msg.view.phase === 'DAY_SPEECH' || msg.view.phase === 'LAST_WORDS' || msg.view.phase === 'PK_SPEECH') &&
+        speaker !== null;
+      const streams = state.streams.filter(s =>
+        keepSpeakerStream &&
+        s.kind === 'speech' &&
+        s.seat === speaker &&
+        !(s.seat !== null && missedSpeechSeats.has(s.seat))
+      );
+      return {
+        ...state,
+        view: msg.view,
+        status: msg.view.phase === 'GAME_OVER' ? 'GAME_OVER' : 'PLAYING',
+        feed: pushFeed(state.feed, missedItems),
+        streams,
+        syncedEventCount: all.length,
+      };
     }
     case 'events': {
-      const feedAdd: FeedItem[] = [];
-      let streams = state.streams;
-      for (const e of msg.events) {
-        if (e.type === 'SPEECH') {
-          feedAdd.push({ id: nextId(), type: 'speech', seat: e.seat, kind: e.kind, text: e.text });
-          streams = streams.filter(s => !(s.kind === 'speech' && s.seat === e.seat));
-        } else if (e.type === 'CHAT') {
-          feedAdd.push({ id: nextId(), type: 'chat', seat: e.seat, text: e.text });
-          streams = streams.filter(s => !(s.kind === 'chat' && s.seat === e.seat && textsMatch(s.text, e.text)));
-        } else if (e.type === 'JUDGE_QA') {
-          feedAdd.push({ id: nextId(), type: 'qa', questionSeat: e.questionSeat, question: e.question, answer: e.answer });
-        } else {
-          const line = systemLineFor(e);
-          if (line) feedAdd.push({ id: nextId(), type: 'system', text: line.text, tone: line.tone });
-        }
-      }
-      return { ...state, feed: pushFeed(state.feed, feedAdd), streams };
+      const { items: feedAdd, speechSeats, chatEvents } = eventsToFeed(msg.events);
+      const streams = state.streams.filter(s => {
+        if (s.kind === 'speech' && s.seat !== null && speechSeats.has(s.seat)) return false;
+        if (s.kind === 'chat' && s.seat !== null && chatEvents.some(c => c.seat === s.seat && textsMatch(s.text, c.text))) return false;
+        return true;
+      });
+      return {
+        ...state,
+        feed: pushFeed(state.feed, feedAdd),
+        streams,
+        syncedEventCount: state.syncedEventCount + msg.events.length,
+      };
     }
     case 'stream': {
       if (msg.kind === 'judge') {

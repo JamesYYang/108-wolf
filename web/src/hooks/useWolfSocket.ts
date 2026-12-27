@@ -10,6 +10,21 @@ export function getWsUrl(loc?: { protocol: string; host: string }): string {
   return (l.protocol === 'https:' ? 'wss://' : 'ws://') + l.host + '/ws';
 }
 
+export function shouldAutoReconnect(
+  savedRoomCode: string | null,
+  savedToken: string | null,
+  urlRoomCode: string | null,
+): boolean {
+  const urlMismatch = Boolean(urlRoomCode && urlRoomCode !== savedRoomCode);
+  if (urlMismatch) return false;
+  return Boolean(savedRoomCode && savedRoomCode.length > 0 && savedToken && savedToken.length >= 8);
+}
+
+export function readUrlRoomCode(search: string): string | null {
+  const raw = new URLSearchParams(search).get('room');
+  return raw && raw.length > 0 ? raw : null;
+}
+
 export function useWolfSocket(): {
   state: ClientGameState;
   send: (msg: ClientMessage) => void;
@@ -55,8 +70,13 @@ export function useWolfSocket(): {
       try {
         const roomCode = sessionStorage.getItem(ROOM_CODE_KEY);
         const playerToken = sessionStorage.getItem(PLAYER_TOKEN_KEY);
-        if (roomCode && playerToken && playerToken.length >= 8) {
-          const reconnectMsg: ClientMessage = { type: 'reconnect', roomCode, playerToken };
+        const urlRoom = readUrlRoomCode(window.location.search);
+        if (urlRoom && urlRoom !== roomCode) {
+          // 用户点了其他房号的邀请链接：清掉旧房凭证，停留在首页预填新房号
+          sessionStorage.removeItem(ROOM_CODE_KEY);
+          sessionStorage.removeItem(PLAYER_TOKEN_KEY);
+        } else if (shouldAutoReconnect(roomCode, playerToken, urlRoom)) {
+          const reconnectMsg: ClientMessage = { type: 'reconnect', roomCode: roomCode!, playerToken: playerToken! };
           ws.send(JSON.stringify(reconnectMsg));
         }
       } catch { /* sessionStorage unavailable */ }

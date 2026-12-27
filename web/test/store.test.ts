@@ -105,4 +105,91 @@ describe('前端客户端状态 reducer', () => {
     const big = reduceServerMessage(s, { type: 'events', events: many });
     expect(big.feed.length).toBe(400);
   });
+it('断线恢复：events 推进 syncedEventCount，view 按 publicEvents 追补漏掉的历史且不重复，重复 view 不重复入 feed', () => {
+    let s: ClientGameState = { ...initialClientState, entered: true, status: 'PLAYING' };
+    const first3 = [
+      { type: 'CHAT' as const, seat: 1, text: '开局先聊第一句' },
+      { type: 'SPEECH' as const, seat: 2, kind: 'speech' as const, text: '二号正式发言甲' },
+      { type: 'CHAT' as const, seat: 3, text: '跟一句公聊' },
+    ];
+    s = reduceServerMessage(s, { type: 'events', events: first3 });
+    expect(s.syncedEventCount).toBe(3);
+    expect(s.feed).toHaveLength(3);
+
+    const all6 = [
+      ...first3,
+      { type: 'CHAT' as const, seat: 4, text: '断线期间漏掉的公聊A' },
+      { type: 'SPEECH' as const, seat: 5, kind: 'speech' as const, text: '断线期间漏掉的发言B' },
+      { type: 'DAY_BREAK' as const, day: 2, deadSeats: [] as number[] },
+    ];
+    const v = { ...fakeView(3), publicEvents: all6 };
+    s = reduceServerMessage(s, { type: 'view', view: v });
+    expect(s.syncedEventCount).toBe(6);
+    expect(s.feed).toHaveLength(6);
+
+    for (const text of ['开局先聊第一句', '二号正式发言甲', '跟一句公聊', '断线期间漏掉的公聊A', '断线期间漏掉的发言B']) {
+      expect(s.feed.filter(f => 'text' in f && f.text === text)).toHaveLength(1);
+    }
+    expect(s.feed.filter(f => f.type === 'system' && f.text.includes('平安夜'))).toHaveLength(1);
+
+    // 重复收到相同 publicEvents 的 view：不新增任何条目
+    s = reduceServerMessage(s, { type: 'view', view: { ...v } });
+    expect(s.feed).toHaveLength(6);
+    expect(s.syncedEventCount).toBe(6);
+  });
+
+  it('view 追补时按当前发言阶段清理过期 stream，保留当前发言人未落定的打字气泡；新日志变短时游标重置', () => {
+    let s: ClientGameState = { ...initialClientState, entered: true, status: 'PLAYING' };
+    // 座位 2 留下半截流，当前发言人是 4 号，view 里已含 2 号 SPEECH
+    s = reduceServerMessage(s, { type: 'stream', streamId: 's2', kind: 'speech', seat: 2, text: '2号没发完的半截', done: false });
+    s = reduceServerMessage(s, { type: 'stream', streamId: 's4', kind: 'speech', seat: 4, text: '4号正在说', done: false });
+    const viewOtherSpeaker = {
+      ...fakeView(3),
+      phase: 'DAY_SPEECH' as const,
+      currentSpeakerSeat: 4,
+      publicEvents: [{ type: 'SPEECH' as const, seat: 2, kind: 'speech' as const, text: '2号完整发言' }],
+    };
+    s = reduceServerMessage(s, { type: 'view', view: viewOtherSpeaker });
+    expect(s.streams.map(x => x.streamId)).toEqual(['s4']);
+    expect(s.feed.filter(f => f.type === 'speech' && f.seat === 2 && f.text === '2号完整发言')).toHaveLength(1);
+
+    // 当前发言人仍是 2 且 publicEvents 尚无该座位 SPEECH：座位 2 的 stream 保留
+    let s2state: ClientGameState = { ...initialClientState, entered: true, status: 'PLAYING' };
+    s2state = reduceServerMessage(s2state, { type: 'stream', streamId: 's2-live', kind: 'speech', seat: 2, text: '2号正在输入', done: false });
+    s2state = reduceServerMessage(s2state, {
+      type: 'view',
+      view: { ...fakeView(2), phase: 'DAY_SPEECH', currentSpeakerSeat: 2, publicEvents: [] },
+    });
+    expect(s2state.streams.map(x => x.streamId)).toEqual(['s2-live']);
+
+    // 非发言阶段（如 VOTING）：所有 speech 残留清空
+    s2state = reduceServerMessage(s2state, {
+      type: 'view',
+      view: { ...fakeView(2), phase: 'VOTING', currentSpeakerSeat: null, publicEvents: [] },
+    });
+    expect(s2state.streams).toEqual([]);
+
+    // 新日志变短（换局）时游标重置追补
+    let s3: ClientGameState = { ...initialClientState, entered: true, syncedEventCount: 10, status: 'PLAYING' };
+    s3 = reduceServerMessage(s3, {
+      type: 'view',
+      view: { ...fakeView(1), publicEvents: [{ type: 'CHAT', seat: 1, text: '新局第一句' }] },
+    });
+    expect(s3.syncedEventCount).toBe(1);
+    expect(s3.feed.some(f => 'text' in f && f.text === '新局第一句')).toBe(true);
+  });
+
+  it('room_state 回到 LOBBY 与 applyLocalReset 都将 syncedEventCount 归零', () => {
+    let s = reduceServerMessage({ ...initialClientState, entered: true, status: 'PLAYING' }, {
+      type: 'events', events: [{ type: 'CHAT', seat: 1, text: 'a' }, { type: 'CHAT', seat: 2, text: 'b' }],
+    });
+    expect(s.syncedEventCount).toBe(2);
+    s = reduceServerMessage(s, {
+      type: 'room_state', roomCode: '123456', status: 'LOBBY', boardSize: 9, autoHostByAI: true, deadFullView: false,
+      isHost: true, members: [],
+    });
+    expect(s.syncedEventCount).toBe(0);
+    expect(applyLocalReset({ ...s, syncedEventCount: 5 }).syncedEventCount).toBe(0);
+  });
 });
+

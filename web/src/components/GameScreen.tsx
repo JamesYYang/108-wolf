@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { getHeroById } from '@wolf/shared';
-import type { PlayerAction } from '@wolf/shared';
+import type { PlayerAction, PlayerView } from '@wolf/shared';
 import type { ClientGameState } from '../state/store';
 import { ROLE_LABELS, PHASE_LABELS, roleHint, phaseHint, heroLabel } from '../labels';
 import { HeroAvatar } from './HeroAvatar';
@@ -15,26 +15,30 @@ export interface GameScreenProps {
   onLeave: () => void;
 }
 
-function useCountdown(deadlineTs: number | null): { seconds: number; pct: number } {
-  const [st, setSt] = useState({ remainMs: 0, totalMs: 1 });
+function useCountdown(deadlineTs: number | null, view: PlayerView | null): { seconds: number; pct: number } {
+  const [st, setSt] = useState({ remainAtReceipt: 0, receivedAtLocal: Date.now(), totalMs: 1 });
+  const [nowTick, setNowTick] = useState(() => Date.now());
   useEffect(() => {
+    const now = Date.now();
     if (deadlineTs === null) {
-      setSt({ remainMs: 0, totalMs: 1 });
+      setSt({ remainAtReceipt: 0, receivedAtLocal: now, totalMs: 1 });
       return;
     }
-    const rem = Math.max(0, deadlineTs - Date.now());
-    setSt({ remainMs: rem, totalMs: Math.max(1000, rem) });
-  }, [deadlineTs]);
+    const rem = Math.max(0, deadlineTs - now);
+    setSt({ remainAtReceipt: rem, receivedAtLocal: now, totalMs: Math.max(1000, rem) });
+  }, [deadlineTs, view]);
   useEffect(() => {
     if (deadlineTs === null) return;
+    setNowTick(Date.now());
     const id = setInterval(() => {
-      setSt(prev => ({ ...prev, remainMs: Math.max(0, prev.remainMs - 500) }));
+      setNowTick(Date.now());
     }, 500);
     return () => clearInterval(id);
   }, [deadlineTs]);
+  const remainMs = Math.max(0, st.remainAtReceipt - (nowTick - st.receivedAtLocal));
   return {
-    seconds: Math.ceil(st.remainMs / 1000),
-    pct: st.totalMs > 0 ? Math.max(0, Math.min(100, Math.round((st.remainMs / st.totalMs) * 100))) : 0,
+    seconds: Math.ceil(remainMs / 1000),
+    pct: st.totalMs > 0 ? Math.max(0, Math.min(100, Math.round((remainMs / st.totalMs) * 100))) : 0,
   };
 }
 
@@ -45,7 +49,7 @@ export function GameScreen({ state, onAction, onChat, onAskJudge, onRestart, onL
   const [chatText, setChatText] = useState('');
   const [wolfChatText, setWolfChatText] = useState('');
   const [judgeQuestion, setJudgeQuestion] = useState('');
-  const [actionDoneHint, setActionDoneHint] = useState<string | null>(null);
+  const [localPending, setLocalPending] = useState(false);
   const [overDismissed, setOverDismissed] = useState(false);
   const listRef = useRef<HTMLDivElement | null>(null);
 
@@ -53,9 +57,12 @@ export function GameScreen({ state, onAction, onChat, onAskJudge, onRestart, onL
   const day = view?.day;
   useEffect(() => {
     setSelectedSeat(null);
-    setActionDoneHint(null);
     setSpeechText('');
   }, [phase, day]);
+
+  useEffect(() => {
+    setLocalPending(false);
+  }, [view, state.errorBanner]);
 
   useEffect(() => {
     if (!state.gameOver) setOverDismissed(false);
@@ -67,7 +74,7 @@ export function GameScreen({ state, onAction, onChat, onAskJudge, onRestart, onL
     }
   }, [state.feed, state.streams]);
 
-  const countdown = useCountdown(view && view.deadlineTs !== null ? view.deadlineTs : null);
+  const countdown = useCountdown(view && view.deadlineTs !== null ? view.deadlineTs : null, view);
 
   if (!view) {
     return (
@@ -104,6 +111,7 @@ export function GameScreen({ state, onAction, onChat, onAskJudge, onRestart, onL
         return Boolean(view!.me.canShoot) && s.alive;
       case 'VOTING':
         if (!view!.me.alive || view!.me.myVoteSubmitted) return false;
+        if (view!.pkCandidates.length > 0 && view!.pkCandidates.includes(view!.seatId)) return false;
         if (view!.pkCandidates.length > 0) return view!.pkCandidates.includes(seatNo) && seatNo !== view!.seatId;
         return s.alive && seatNo !== view!.seatId;
       default:
@@ -125,12 +133,18 @@ export function GameScreen({ state, onAction, onChat, onAskJudge, onRestart, onL
     setWolfChatText('');
   }
 
+  function sendFormalAction(action: PlayerAction) {
+    if (localPending) return;
+    setLocalPending(true);
+    onAction(action);
+  }
+
   function submitSpeech() {
+    if (localPending) return;
     const t = speechText.trim();
     if (!t) return;
-    onAction({ type: 'speech_submit', text: t });
+    sendFormalAction({ type: 'speech_submit', text: t });
     setSpeechText('');
-    setActionDoneHint('已发表，请听下一位');
   }
 
   const myWolfVote = view.me.wolfVotes ? view.me.wolfVotes[view.seatId] : undefined;
@@ -246,7 +260,7 @@ export function GameScreen({ state, onAction, onChat, onAskJudge, onRestart, onL
 
           <div className="action-controls">
             <div className="action-hint">{phaseHint(view)}</div>
-            {actionDoneHint && <div className="seat-sub">{actionDoneHint}</div>}
+            {state.errorBanner && <div style={{ color: '#ff9a8f', fontSize: 13 }}>{state.errorBanner}</div>}
 
             {view.phase === 'NIGHT_WOLF' && isMeWolfAlive && (
               <>
@@ -306,7 +320,8 @@ export function GameScreen({ state, onAction, onChat, onAskJudge, onRestart, onL
                   {typeof view.me.tonightKnifeSeat === 'number' && view.me.tonightKnifeSeat !== view.seatId && (
                     <button
                       className="btn btn-gold"
-                      onClick={() => { onAction({ type: 'witch_action', useAntidote: true, poisonTarget: null }); setActionDoneHint('已提交解药救人'); }}
+                      disabled={localPending}
+                      onClick={() => sendFormalAction({ type: 'witch_action', useAntidote: true, poisonTarget: null })}
                     >
                       用解药救 {view.me.tonightKnifeSeat} 号
                     </button>
@@ -314,15 +329,16 @@ export function GameScreen({ state, onAction, onChat, onAskJudge, onRestart, onL
                   {view.me.poison && (
                     <button
                       className="btn btn-danger"
-                      disabled={selectedSeat === null || !isValidTarget(selectedSeat)}
-                      onClick={() => { if (selectedSeat !== null) { onAction({ type: 'witch_action', useAntidote: false, poisonTarget: selectedSeat }); setActionDoneHint('已提交毒药'); } }}
+                      disabled={selectedSeat === null || !isValidTarget(selectedSeat) || localPending}
+                      onClick={() => { if (selectedSeat !== null) sendFormalAction({ type: 'witch_action', useAntidote: false, poisonTarget: selectedSeat }); }}
                     >
                       毒杀 {selectedSeat !== null ? selectedSeat + ' 号' : '（点座位选人）'}
                     </button>
                   )}
                   <button
                     className="btn"
-                    onClick={() => { onAction({ type: 'witch_action', useAntidote: false, poisonTarget: null }); setActionDoneHint('已选择本夜不用药'); }}
+                    disabled={localPending}
+                    onClick={() => sendFormalAction({ type: 'witch_action', useAntidote: false, poisonTarget: null })}
                   >
                     今夜不用药
                   </button>
@@ -359,7 +375,7 @@ export function GameScreen({ state, onAction, onChat, onAskJudge, onRestart, onL
                       onChange={e => setSpeechText(e.target.value)}
                     />
                     <div className="action-row">
-                      <button className="btn btn-primary" disabled={!speechText.trim()} onClick={submitSpeech}>
+                      <button className="btn btn-primary" disabled={!speechText.trim() || localPending} onClick={submitSpeech}>
                         {view.phase === 'LAST_WORDS' ? '发表遗言' : view.phase === 'PK_SPEECH' ? '发表 PK 陈述' : '发表正式发言'}
                       </button>
                       <span className="seat-sub">{speechText.trim().length} / 500 字</span>
@@ -398,18 +414,26 @@ export function GameScreen({ state, onAction, onChat, onAskJudge, onRestart, onL
 
             {view.phase === 'VOTING' && view.me.alive && (
               <div className="action-row">
-                {view.me.myVoteSubmitted ? (
+                {view.pkCandidates.includes(view.seatId) ? (
+                  <span className="action-hint">你是 PK 候选者，本轮静候其他好汉投票。</span>
+                ) : view.me.myVoteSubmitted ? (
                   <span className="action-hint">你已投出选票，静候所有人投完后统一亮票……</span>
                 ) : (
                   <>
                     <button
                       className="btn btn-primary"
-                      disabled={selectedSeat === null || !isValidTarget(selectedSeat)}
-                      onClick={() => { if (selectedSeat !== null) onAction({ type: 'vote', targetSeat: selectedSeat }); }}
+                      disabled={selectedSeat === null || !isValidTarget(selectedSeat) || localPending}
+                      onClick={() => { if (selectedSeat !== null) sendFormalAction({ type: 'vote', targetSeat: selectedSeat }); }}
                     >
                       投给 {selectedSeat !== null ? selectedSeat + ' 号' : '（点座位选人）'}
                     </button>
-                    <button className="btn" onClick={() => onAction({ type: 'vote', targetSeat: null })}>弃票</button>
+                    <button
+                      className="btn"
+                      disabled={localPending}
+                      onClick={() => sendFormalAction({ type: 'vote', targetSeat: null })}
+                    >
+                      弃票
+                    </button>
                   </>
                 )}
               </div>

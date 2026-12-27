@@ -43,6 +43,13 @@ export function matchHeroCards(
   return result;
 }
 
+export const CROP_OVERRIDES: Record<number, { left: number; top: number; size: number }> = {
+  // 坐标基于原图参考分辨率 640×475，应用时按实际尺寸等比缩放
+  1: { left: 40, top: 18, size: 238 }, // 宋江：避开右上角背面红角
+  4: { left: 88, top: 36, size: 205 }, // 公孙胜：框住绿发道冠脸部与紫色道袍双肩、剑居中
+  6: { left: 90, top: 50, size: 175 }, // 林冲：放大白毡帽红缨与脸部、避开左粉边
+};
+
 function pad3(n: number): string {
   return String(n).padStart(3, '0');
 }
@@ -148,11 +155,28 @@ async function main(): Promise<void> {
     const W = meta.width;
     const H = meta.height;
     if (!W || !H) throw new Error(`无法读取原图尺寸: ${cacheFile}`);
-    const leftHalfW = W / H > 1.2 ? Math.floor(W / 2) : W;
-    const left = Math.round(leftHalfW * 0.14);
-    const side = Math.round(leftHalfW * 0.83);
-    const top = Math.round(H * 0.04);
-    const cropHeight = Math.min(side, H - top);
+    const override = CROP_OVERRIDES[h.id];
+    let left: number;
+    let top: number;
+    let side: number;
+    let cropHeight: number;
+    if (override) {
+      const sx = W / 640;
+      const sy = H / 475;
+      left = Math.round(override.left * sx);
+      top = Math.round(override.top * sy);
+      side = Math.round(override.size * sx);
+      const sizeY = Math.round(override.size * sy);
+      const cropW = Math.min(side, W - left);
+      cropHeight = Math.min(sizeY, H - top);
+      side = cropW;
+    } else {
+      const leftHalfW = W / H > 1.2 ? Math.floor(W / 2) : W;
+      left = Math.round(leftHalfW * 0.14);
+      side = Math.round(leftHalfW * 0.83);
+      top = Math.round(H * 0.04);
+      cropHeight = Math.min(side, H - top);
+    }
     await sharp(cacheFile)
       .extract({ left, top, width: side, height: cropHeight })
       .resize(256, 256)
