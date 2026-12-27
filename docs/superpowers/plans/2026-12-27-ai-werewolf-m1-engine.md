@@ -752,7 +752,7 @@ git commit -m "feat(engine): 添加随机数、胜负判定与计票纯函数"
     - `getPhase(): Phase` / `getState(): GodState` / `getDeadline(): number | null` / `getPublicEvents(): PublicEvent[]` / `getViewFor(seatId: number): PlayerView`
     - `submitAction(seat: number, action: PlayerAction, now?: number): SubmitResult`
     - `submitChat(seat: number, text: string, now?: number): SubmitResult`
-    - `submitJudgeQa(questionSeat: number, question: string, answer: string): void`
+    - `submitJudgeQa(questionSeat: number, question: string, answer: string): boolean`
     - `tick(now: number): PublicEvent[]`
   - 本任务实现完整初始化、`beginNight()`、`submitJudgeQa`、`projectViewFor`；`submitAction`/`tick` 先写好统一骨架并只接入已有分支（后续任务往 `switch` 里加 handler 调用即可，不破坏已有结构）。
 
@@ -854,7 +854,7 @@ export function projectViewFor(state: GodState, viewerSeat: number): PlayerView 
     me.seerResults = state.seerResults.map(r => ({ seat: r.seat, isWolf: r.isWolf }));
   }
 
-  if (viewer.role === 'wolf') {
+  if (viewer.role === 'wolf' && viewer.alive) {
     me.wolfMates = state.seats
       .filter(s => s.role === 'wolf' && s.seat !== viewerSeat)
       .map(s => s.seat)
@@ -1013,8 +1013,14 @@ export class GameEngine {
     return { ok: true, events: this.state.publicEvents.slice(startIdx) };
   }
 
-  submitJudgeQa(questionSeat: number, question: string, answer: string): void {
-    this.emit({ type: 'JUDGE_QA', questionSeat, question: question.trim().slice(0, 200), answer });
+  submitJudgeQa(questionSeat: number, question: string, answer: string): boolean {
+    if (this.state.phase === 'GAME_OVER') return false;
+    const s = this.getSeat(questionSeat);
+    if (!s || !s.alive) return false;
+    const trimmed = question.trim().slice(0, 200);
+    if (!trimmed) return false;
+    this.emit({ type: 'JUDGE_QA', questionSeat, question: trimmed, answer });
+    return true;
   }
 
   tick(now: number): PublicEvent[] {
@@ -1491,6 +1497,7 @@ import type { GodState, InternalSeat, DeathCauseInfo } from './state';
   private enterDeathResolution(dead: DeathCauseInfo[], after: 'DAY_SPEECH' | 'NEXT_NIGHT'): void {
     this.state.resolutionDead = [...dead];
     this.state.afterDeathTarget = after;
+    if (this.enterGameOver()) return;
     this.startHunterOrAfter();
   }
 
