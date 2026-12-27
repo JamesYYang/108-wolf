@@ -2,7 +2,7 @@ import { BOARD_PRESETS, DEFAULT_TIMERS, HEROES, getHeroById } from '@wolf/shared
 import type { PlayerAction, PublicEvent, SubmitResult, TimerConfig, Phase, Faction } from '@wolf/shared';
 import { createRng } from './random';
 import type { Rng } from './random';
-import { checkWinner, pickWolfKnifeTarget } from './rulesMath';
+import { checkWinner, pickWolfKnifeTarget, tallyVotes } from './rulesMath';
 import type { GodState, InternalSeat, DeathCauseInfo } from './state';
 import { projectViewFor } from './view';
 
@@ -114,6 +114,9 @@ export class GameEngine {
       case 'speech_submit':
         err = this.handleSpeechSubmit(seat, action.text);
         break;
+      case 'vote':
+        err = this.handleVote(seat, action.targetSeat);
+        break;
       default:
         err = '当前阶段不支持该动作';
     }
@@ -169,6 +172,18 @@ export class GameEngine {
           });
           this.advanceCurrentSpeechQueue();
         }
+        break;
+      case 'PK_SPEECH':
+        if (this.state.currentSpeakerSeat !== null) {
+          this.emit({ type: 'SPEECH', seat: this.state.currentSpeakerSeat, kind: 'pk', text: '（发言超时，主持人收尾）' });
+          this.advanceCurrentSpeechQueue();
+        }
+        break;
+      case 'FREE_TALK':
+        this.startVoting(false);
+        break;
+      case 'VOTING':
+        this.resolveVotes();
         break;
       default:
         break;
@@ -465,5 +480,77 @@ export class GameEngine {
   private startNextNight(): void {
     this.state.day += 1;
     this.beginNight();
+  }
+
+  private startVoting(isPk: boolean): void {
+    this.state.phase = 'VOTING';
+    this.state.pkMode = isPk;
+    this.state.votes = {};
+    this.state.currentSpeakerSeat = null;
+    this.state.deadlineTs = this.clock + this.timers.voteMs;
+  }
+
+  private eligibleVoters(): number[] {
+    return this.aliveSeats()
+      .map(s => s.seat)
+      .filter(seat => !(this.state.pkMode && this.state.pkCandidates.includes(seat)));
+  }
+
+  private handleVote(seat: number, targetSeat: number | null): string | null {
+    if (this.state.phase !== 'VOTING') return '当前不是投票阶段';
+    const s = this.getSeat(seat);
+    if (!s || !s.alive) return '只有存活玩家可以投票';
+    if (Object.prototype.hasOwnProperty.call(this.state.votes, seat)) return '已投票，不可更改';
+    if (this.state.pkMode && this.state.pkCandidates.includes(seat)) return 'PK 候选者本轮不能投票';
+    if (targetSeat !== null) {
+      const t = this.getSeat(targetSeat);
+      if (!t || !t.alive) return '投票目标必须存活';
+      if (this.state.pkMode && !this.state.pkCandidates.includes(targetSeat)) return '本轮只能投给 PK 候选者';
+    }
+    this.state.votes[seat] = targetSeat;
+    const expected = this.eligibleVoters();
+    const allVoted = expected.every(v => Object.prototype.hasOwnProperty.call(this.state.votes, v));
+    if (allVoted) this.resolveVotes();
+    return null;
+  }
+
+  private resolveVotes(): void {
+    for (const v of this.eligibleVoters()) {
+      if (!Object.prototype.hasOwnProperty.call(this.state.votes, v)) this.state.votes[v] = null;
+    }
+    const { votesList, topSeats } = tallyVotes(this.state.votes);
+    this.emit({ type: 'VOTE_RESULT', day: this.state.day, votes: votesList });
+    const wasPk = this.state.pkMode;
+
+    if (topSeats.length === 1) {
+      const exiled = topSeats[0];
+      this.state.votes = {};
+      this.state.pkMode = false;
+      this.state.pkCandidates = [];
+      const target = this.getSeat(exiled);
+      if (target) target.alive = false;
+      this.emit({ type: 'EXILE', seat: exiled });
+      this.enterDeathResolution([{ seat: exiled, poisoned: false }], 'NEXT_NIGHT');
+      return;
+    }
+
+    if (!wasPk && topSeats.length >= 2) {
+      this.state.pkMode = true;
+      this.state.pkCandidates = [...topSeats];
+      this.state.votes = {};
+      this.emit({ type: 'PK_START', candidates: [...topSeats] });
+      this.state.speechQueue = [...topSeats];
+      this.state.phase = 'PK_SPEECH';
+      this.state.currentSpeakerSeat = this.state.speechQueue[0];
+      this.state.deadlineTs = this.clock + this.timers.speechMs;
+      return;
+    }
+
+    // 二次平票或全员弃票 -> 平安日进入下一夜
+    this.state.votes = {};
+    this.state.pkMode = false;
+    this.state.pkCandidates = [];
+    this.emit({ type: 'PEACE_DAY', day: this.state.day });
+    this.startNextNight();
   }
 }
