@@ -1,0 +1,17 @@
+{
+  "name": "ai-werewolf-shuihu",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "workspaces": ["shared", "server"],
+  "scripts": {
+    "test": "vitest run",
+    "simulate": "tsx server/scripts/simulate.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vitest": "^3.0.5"
+  }
+}
