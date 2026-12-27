@@ -26,6 +26,8 @@ cp .env.example .env
 - `npm test`：运行全部单测与集成测试。
 - `npm run simulate`：无 LLM 的纯引擎批量仿真。
 - `npm run start:server`：启动 WebSocket/HTTP 服务端。
+- 前端开发：开两个终端分别运行 `npm run dev`（启动服务端）和 `npm run dev:web`（启动 Vite 前端，代理 `/ws`）。
+- `npm run build:web`：构建前端；`npm run avatars`：生成 108 将本地头像。
 - `npm run sim:online -- --players 9 --humans 1`：带 LLM 网关的联机会话仿真（支持 `--players 6|9` 与 `--humans N`），在终端观察公孙胜播报、AI 发言与赛后真身揭晓。
 
 ## 素材版权
