@@ -2,8 +2,8 @@ import { BOARD_PRESETS, DEFAULT_TIMERS, HEROES, getHeroById } from '@wolf/shared
 import type { PlayerAction, PublicEvent, SubmitResult, TimerConfig, Phase, Faction } from '@wolf/shared';
 import { createRng } from './random';
 import type { Rng } from './random';
-import type { GodState, InternalSeat } from './state';
-import { checkWinner } from './rulesMath';
+import { checkWinner, pickWolfKnifeTarget } from './rulesMath';
+import type { GodState, InternalSeat, DeathCauseInfo } from './state';
 import { projectViewFor } from './view';
 
 export interface CreateGameConfig {
@@ -96,8 +96,26 @@ export class GameEngine {
     if (this.state.phase === 'GAME_OVER') return { ok: false, error: '游戏已结束' };
     let err: string | null = null;
     switch (action.type) {
+      case 'wolf_chat':
+        err = this.handleWolfChat(seat, action.text);
+        break;
+      case 'wolf_kill':
+        err = this.handleWolfKill(seat, action.targetSeat);
+        break;
+      case 'seer_check':
+        err = this.handleSeerCheck(seat, action.targetSeat);
+        break;
+      case 'witch_action':
+        err = this.handleWitchAction(seat, action.useAntidote, action.poisonTarget);
+        break;
+      case 'hunter_shoot':
+        err = this.handleHunterShoot(seat, action.targetSeat);
+        break;
+      case 'speech_submit':
+        err = this.handleSpeechSubmit(seat, action.text);
+        break;
       default:
-        err = '当前阶段不支持该动作（或分支尚未接入）';
+        err = '当前阶段不支持该动作';
     }
     if (err) return { ok: false, error: err };
     return { ok: true, events: this.state.publicEvents.slice(startIdx) };
@@ -127,7 +145,34 @@ export class GameEngine {
     const startIdx = this.state.publicEvents.length;
     if (this.state.phase === 'GAME_OVER' || this.state.deadlineTs === null) return [];
     if (this.clock < this.state.deadlineTs) return [];
-    // 后续任务在 switch 中添加各超时分支
+    switch (this.state.phase) {
+      case 'NIGHT_WOLF':
+        this.afterWolf();
+        break;
+      case 'NIGHT_SEER':
+        this.afterSeer();
+        break;
+      case 'NIGHT_WITCH':
+        this.resolveNight();
+        break;
+      case 'HUNTER_SHOOT':
+        this.finishHunterShot(null);
+        break;
+      case 'LAST_WORDS':
+      case 'DAY_SPEECH':
+        if (this.state.currentSpeakerSeat !== null) {
+          this.emit({
+            type: 'SPEECH',
+            seat: this.state.currentSpeakerSeat,
+            kind: this.state.phase === 'LAST_WORDS' ? 'last_words' : 'speech',
+            text: this.state.phase === 'LAST_WORDS' ? '（超时未发表遗言）' : '（发言超时，主持人收尾）',
+          });
+          this.advanceCurrentSpeechQueue();
+        }
+        break;
+      default:
+        break;
+    }
     return this.state.publicEvents.slice(startIdx);
   }
 
@@ -183,5 +228,242 @@ export class GameEngine {
   protected heroName(seat: number): string {
     const s = this.getSeat(seat);
     return s ? getHeroById(s.heroId).name : String(seat);
+  }
+
+  private handleWolfChat(seat: number, text: string): string | null {
+    if (this.state.phase !== 'NIGHT_WOLF') return '当前不是狼人行动阶段';
+    const s = this.getSeat(seat);
+    if (!s || !s.alive || s.role !== 'wolf') return '只有存活狼人可以发言';
+    const trimmed = text.trim().slice(0, 200);
+    if (!trimmed) return '狼队发言不能为空';
+    this.state.wolfChat.push({ seat, day: this.state.day, text: trimmed });
+    return null;
+  }
+
+  private handleWolfKill(seat: number, targetSeat: number): string | null {
+    if (this.state.phase !== 'NIGHT_WOLF') return '当前不是狼人刀人阶段';
+    const s = this.getSeat(seat);
+    if (!s || !s.alive || s.role !== 'wolf') return '只有存活狼人可以刀人';
+    const t = this.getSeat(targetSeat);
+    if (!t || !t.alive) return '刀人目标必须存活';
+    if (t.role === 'wolf') return '狼人不可自刀或刀队友';
+    this.state.wolfVotes[seat] = targetSeat;
+    const wolvesAlive = this.aliveSeats().filter(x => x.role === 'wolf');
+    const allVoted = wolvesAlive.every(w => Object.prototype.hasOwnProperty.call(this.state.wolfVotes, w.seat));
+    if (allVoted) this.afterWolf();
+    return null;
+  }
+
+  private afterWolf(): void {
+    this.state.nightKnifeSeat = pickWolfKnifeTarget(this.state.wolfVotes, this.rng);
+    if (this.aliveSeats().some(s => s.role === 'seer')) {
+      this.state.phase = 'NIGHT_SEER';
+      this.state.deadlineTs = this.clock + this.timers.nightMs;
+    } else {
+      this.afterSeer();
+    }
+  }
+
+  private handleSeerCheck(seat: number, targetSeat: number): string | null {
+    if (this.state.phase !== 'NIGHT_SEER') return '当前不是预言家验人阶段';
+    const s = this.getSeat(seat);
+    if (!s || !s.alive || s.role !== 'seer') return '只有存活预言家可以验人';
+    if (this.state.nightChecked) return '本夜已查验';
+    const t = this.getSeat(targetSeat);
+    if (!t || !t.alive) return '验人目标必须存活';
+    if (targetSeat === seat) return '不可查验自己';
+    this.state.nightChecked = true;
+    this.state.seerResults.push({ seat: targetSeat, isWolf: t.role === 'wolf' });
+    this.afterSeer();
+    return null;
+  }
+
+  private afterSeer(): void {
+    if (this.aliveSeats().some(s => s.role === 'witch')) {
+      this.state.phase = 'NIGHT_WITCH';
+      this.state.deadlineTs = this.clock + this.timers.nightMs;
+    } else {
+      this.resolveNight();
+    }
+  }
+
+  private handleWitchAction(seat: number, useAntidote: boolean, poisonTarget: number | null): string | null {
+    if (this.state.phase !== 'NIGHT_WITCH') return '当前不是女巫行动阶段';
+    const s = this.getSeat(seat);
+    if (!s || !s.alive || s.role !== 'witch') return '只有存活女巫可以行动';
+    if (this.state.nightWitchDone) return '本夜已行动';
+    if (useAntidote && poisonTarget !== null) return '同一夜解药与毒药不可同时使用';
+    if (useAntidote) {
+      if (!s.antidote) return '解药已用完';
+      if (this.state.nightKnifeSeat === null) return '今夜没有刀口，不能使用解药';
+      if (this.state.nightKnifeSeat === seat) return '女巫全程不可自救';
+    }
+    if (poisonTarget !== null) {
+      if (!s.poison) return '毒药已用完';
+      const t = this.getSeat(poisonTarget);
+      if (!t || !t.alive) return '毒杀目标必须存活';
+    }
+    if (useAntidote) {
+      s.antidote = false;
+      this.state.nightAntidoteUsed = true;
+    }
+    if (poisonTarget !== null) {
+      s.poison = false;
+      this.state.nightPoisonSeat = poisonTarget;
+    }
+    this.state.nightWitchDone = true;
+    this.resolveNight();
+    return null;
+  }
+
+  private resolveNight(): void {
+    const deadMap = new Map<number, DeathCauseInfo>();
+    if (this.state.nightKnifeSeat !== null && !this.state.nightAntidoteUsed) {
+      deadMap.set(this.state.nightKnifeSeat, { seat: this.state.nightKnifeSeat, poisoned: false });
+    }
+    if (this.state.nightPoisonSeat !== null) {
+      deadMap.set(this.state.nightPoisonSeat, { seat: this.state.nightPoisonSeat, poisoned: true });
+    }
+    const dead = [...deadMap.values()].sort((a, b) => a.seat - b.seat);
+    for (const d of dead) {
+      const s = this.getSeat(d.seat);
+      if (s) s.alive = false;
+    }
+    this.emit({ type: 'DAY_BREAK', day: this.state.day, deadSeats: dead.map(d => d.seat) });
+    this.enterDeathResolution(dead, 'DAY_SPEECH');
+  }
+
+  private enterDeathResolution(dead: DeathCauseInfo[], after: 'DAY_SPEECH' | 'NEXT_NIGHT'): void {
+    this.state.resolutionDead = [...dead];
+    this.state.afterDeathTarget = after;
+    this.startHunterOrAfter();
+  }
+
+  private startHunterOrAfter(): void {
+    if (!this.state.hunterShotUsed) {
+      const hunterDeath = this.state.resolutionDead.find(d => {
+        const s = this.getSeat(d.seat);
+        return s?.role === 'hunter' && !d.poisoned;
+      });
+      if (hunterDeath) {
+        this.state.hunterShotUsed = true;
+        this.state.pendingHunterSeat = hunterDeath.seat;
+        this.state.phase = 'HUNTER_SHOOT';
+        this.state.currentSpeakerSeat = null;
+        this.state.deadlineTs = this.clock + this.timers.voteMs;
+        return;
+      }
+    }
+    this.finishHunterStage();
+  }
+
+  private handleHunterShoot(seat: number, targetSeat: number | null): string | null {
+    if (this.state.phase !== 'HUNTER_SHOOT' || this.state.pendingHunterSeat !== seat) return '当前不由你开枪';
+    if (targetSeat !== null) {
+      const t = this.getSeat(targetSeat);
+      if (!t || !t.alive) return '开枪目标必须是存活玩家';
+    }
+    this.finishHunterShot(targetSeat);
+    return null;
+  }
+
+  private finishHunterShot(targetSeat: number | null): void {
+    const hunterSeat = this.state.pendingHunterSeat;
+    if (hunterSeat === null) return;
+    this.state.pendingHunterSeat = null;
+    this.emit({ type: 'HUNTER_SHOT', hunterSeat, targetSeat });
+    if (targetSeat !== null) {
+      const t = this.getSeat(targetSeat);
+      if (t && t.alive) {
+        t.alive = false;
+        this.state.resolutionDead.push({ seat: targetSeat, poisoned: false });
+        this.state.resolutionDead.sort((a, b) => a.seat - b.seat);
+      }
+    }
+    this.finishHunterStage();
+  }
+
+  private finishHunterStage(): void {
+    if (this.enterGameOver()) return;
+    if (this.state.day === 1 && this.state.resolutionDead.length > 0) {
+      this.state.speechQueue = [...new Set(this.state.resolutionDead.map(d => d.seat))].sort((a, b) => a - b);
+      this.advanceToNextSpeakerInQueue('LAST_WORDS');
+      return;
+    }
+    this.finishAfterDeath();
+  }
+
+  private advanceToNextSpeakerInQueue(phase: 'LAST_WORDS' | 'DAY_SPEECH'): void {
+    if (this.state.speechQueue.length === 0) {
+      this.finishAfterDeath();
+      return;
+    }
+    this.state.phase = phase;
+    this.state.currentSpeakerSeat = this.state.speechQueue[0];
+    this.state.deadlineTs = this.clock + this.timers.speechMs;
+  }
+
+  private handleSpeechSubmit(seat: number, text: string): string | null {
+    if (this.state.phase !== 'LAST_WORDS' && this.state.phase !== 'DAY_SPEECH' && this.state.phase !== 'PK_SPEECH') {
+      return '当前阶段不可提交正式发言';
+    }
+    if (seat !== this.state.currentSpeakerSeat) return '还没轮到你发言';
+    const trimmed = text.trim().slice(0, 500);
+    if (!trimmed) return '发言不能为空';
+    const kind = this.state.phase === 'LAST_WORDS' ? 'last_words' : this.state.phase === 'PK_SPEECH' ? 'pk' : 'speech';
+    this.emit({ type: 'SPEECH', seat, kind, text: trimmed });
+    this.advanceCurrentSpeechQueue();
+    return null;
+  }
+
+  private advanceCurrentSpeechQueue(): void {
+    this.state.speechQueue.shift();
+    if (this.state.speechQueue.length > 0) {
+      this.state.currentSpeakerSeat = this.state.speechQueue[0];
+      this.state.deadlineTs = this.clock + this.timers.speechMs;
+      return;
+    }
+    this.state.currentSpeakerSeat = null;
+    if (this.state.phase === 'LAST_WORDS') {
+      this.finishAfterDeath();
+    } else if (this.state.phase === 'DAY_SPEECH') {
+      this.startFreeTalk();
+    } else if (this.state.phase === 'PK_SPEECH') {
+      this.startVoting(true);
+    }
+  }
+
+  private startDaySpeech(): void {
+    this.state.votes = {};
+    this.state.pkMode = false;
+    this.state.pkCandidates = [];
+    this.state.speechQueue = this.aliveSeats().map(s => s.seat);
+    if (this.state.speechQueue.length === 0) {
+      this.enterGameOver();
+      return;
+    }
+    this.state.phase = 'DAY_SPEECH';
+    this.state.currentSpeakerSeat = this.state.speechQueue[0];
+    this.state.deadlineTs = this.clock + this.timers.speechMs;
+  }
+
+  private startFreeTalk(): void {
+    this.state.phase = 'FREE_TALK';
+    this.state.currentSpeakerSeat = null;
+    this.state.deadlineTs = this.clock + this.timers.freeTalkMs;
+  }
+
+  private finishAfterDeath(): void {
+    const target = this.state.afterDeathTarget ?? 'DAY_SPEECH';
+    this.state.resolutionDead = [];
+    this.state.afterDeathTarget = null;
+    if (this.enterGameOver()) return;
+    if (target === 'DAY_SPEECH') this.startDaySpeech();
+    else this.startNextNight();
+  }
+
+  private startNextNight(): void {
+    this.state.day += 1;
+    this.beginNight();
   }
 }
