@@ -37,7 +37,7 @@ describe('夜晚流程与女巫规则', () => {
     expect(g.getViewFor(witch).me.tonightKnifeSeat).toBe(nonWolf);
   });
 
-  it('女巫全程不可自救、解药毒药同夜互斥、解药用掉后下一夜不再见刀口', () => {
+  it('女巫全程不可自救、解药与毒药同夜互斥、毒药用完或使用后状态扣减', () => {
     // 找一个种子使 1 号或固定座位为女巫，让狼刀女巫实现自救测试
     let g = new GameEngine({ boardSize: 9, humans: [], seed: 1, now: 0 });
     for (let seed = 1; seed < 200; seed++) {
@@ -71,6 +71,53 @@ describe('夜晚流程与女巫规则', () => {
     expect(dayBreak.deadSeats).toEqual([witch, poisonTarget].sort((a, b) => a - b));
     expect(JSON.stringify(dayBreak)).not.toContain('role');
     expect(g.getState().seats.find(s => s.seat === witch)!.poison).toBe(false);
+  });
+
+  it('女巫在非自救夜用解药救人后解药扣减，下一夜视角不再包含 tonightKnifeSeat', () => {
+    let found: GameEngine | undefined;
+    for (let seed = 1; seed < 500; seed++) {
+      const cand = new GameEngine({ boardSize: 9, humans: [], seed, now: 0 });
+      const knifeTarget = cand.getState().seats.find(s => s.role === 'villager')!;
+      for (const w of aliveWolves(cand)) cand.submitAction(w, { type: 'wolf_kill', targetSeat: knifeTarget.seat });
+      if (cand.getPhase() === 'NIGHT_SEER') {
+        cand.submitAction(seatOfRole(cand, 'seer'), { type: 'seer_check', targetSeat: aliveWolves(cand)[0] });
+      }
+      if (cand.getPhase() === 'NIGHT_WITCH' && cand.getState().nightKnifeSeat !== seatOfRole(cand, 'witch')) {
+        found = cand;
+        break;
+      }
+    }
+    expect(found).toBeDefined();
+    const g = found!;
+    const witch = seatOfRole(g, 'witch');
+    expect(g.getViewFor(witch).me.tonightKnifeSeat).not.toBe(witch);
+    expect(g.getViewFor(witch).me.tonightKnifeSeat).not.toBeNull();
+
+    // 女巫用解药救活他人 -> 解药消耗，首夜平安夜进入 DAY_SPEECH
+    expect(g.submitAction(witch, { type: 'witch_action', useAntidote: true, poisonTarget: null }).ok).toBe(true);
+    expect(g.getState().seats.find(s => s.seat === witch)!.antidote).toBe(false);
+    expect(g.getPhase()).toBe('DAY_SPEECH');
+
+    // 推进至第二天夜晚的女巫阶段
+    for (const s of g.getState().seats.filter(x => x.alive).sort((a, b) => a.seat - b.seat)) {
+      g.submitAction(s.seat, { type: 'speech_submit', text: '过' });
+    }
+    expect(g.getPhase()).toBe('FREE_TALK');
+    g.tick(g.getDeadline()!);
+    expect(g.getPhase()).toBe('VOTING');
+    g.tick(g.getDeadline()!);
+    expect(g.getPhase()).toBe('NIGHT_WOLF');
+    expect(g.getState().day).toBe(2);
+
+    const knife2 = g.getState().seats.find(s => s.role === 'villager' && s.alive)!;
+    for (const w of aliveWolves(g)) g.submitAction(w, { type: 'wolf_kill', targetSeat: knife2.seat });
+    if (g.getPhase() === 'NIGHT_SEER') {
+      g.submitAction(seatOfRole(g, 'seer'), { type: 'seer_check', targetSeat: aliveWolves(g)[0] });
+    }
+    expect(g.getPhase()).toBe('NIGHT_WITCH');
+    const me2 = g.getViewFor(witch).me;
+    expect(me2.antidote).toBe(false);
+    expect(me2).not.toHaveProperty('tonightKnifeSeat');
   });
 
   it('狼队超时无人投票则平安夜（无刀口），不判为狼刀', () => {

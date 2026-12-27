@@ -36,7 +36,7 @@ export function projectViewFor(state: GodState, viewerSeat: number): PlayerView 
     me.seerResults = state.seerResults.map(r => ({ seat: r.seat, isWolf: r.isWolf }));
   }
 
-  if (viewer.role === 'wolf') {
+  if (viewer.role === 'wolf' && viewer.alive) {
     me.wolfMates = state.seats
       .filter(s => s.role === 'wolf' && s.seat !== viewerSeat)
       .map(s => s.seat)

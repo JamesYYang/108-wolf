@@ -57,7 +57,7 @@ describe('统一死亡结算（猎人开枪与遗言）', () => {
     expect(g.getPublicEvents().some(e => e.type === 'HUNTER_SHOT')).toBe(false);
   });
 
-  it('day >= 2 夜晚死亡无遗言；猎人放弃开枪按 null 公布', () => {
+  it('首夜解药救活平安夜后进入白天正式发言并全部完成发言', () => {
     // 解药救活首夜刀口 -> 白天全员依次正式发言 -> 进入 FREE_TALK
     const g = freshToWitchWithKnife(10, 'villager');
     const witch = g.getState().seats.find(s => s.role === 'witch')!.seat;

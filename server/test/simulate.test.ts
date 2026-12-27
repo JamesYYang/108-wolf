@@ -9,7 +9,7 @@ describe('Mock 无头整局仿真', () => {
     expect(r.days).toBeGreaterThanOrEqual(1);
   });
 
-  it('批量跑 9 人 50 局与 6 人 50 局全部完成，胜率分布合理且每局逐步通过视角隔离', () => {
+  it('批量跑 9 人 50 局与 6 人 50 局全部完成且无违规动作', () => {
     const b9 = runBatch({ boardSize: 9, games: 50, seedStart: 1 });
     expect(b9.completed).toBe(50);
     expect(b9.rejectedActions).toBe(0);

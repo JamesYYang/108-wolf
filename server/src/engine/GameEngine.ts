@@ -139,8 +139,14 @@ export class GameEngine {
     return { ok: true, events: this.state.publicEvents.slice(startIdx) };
   }
 
-  submitJudgeQa(questionSeat: number, question: string, answer: string): void {
-    this.emit({ type: 'JUDGE_QA', questionSeat, question: question.trim().slice(0, 200), answer });
+  submitJudgeQa(questionSeat: number, question: string, answer: string): boolean {
+    if (this.state.phase === 'GAME_OVER') return false;
+    const s = this.getSeat(questionSeat);
+    if (!s || !s.alive) return false;
+    const trimmed = question.trim().slice(0, 200);
+    if (!trimmed) return false;
+    this.emit({ type: 'JUDGE_QA', questionSeat, question: trimmed, answer });
+    return true;
   }
 
   tick(now: number): PublicEvent[] {
@@ -351,6 +357,7 @@ export class GameEngine {
   private enterDeathResolution(dead: DeathCauseInfo[], after: 'DAY_SPEECH' | 'NEXT_NIGHT'): void {
     this.state.resolutionDead = [...dead];
     this.state.afterDeathTarget = after;
+    if (this.enterGameOver()) return;
     this.startHunterOrAfter();
   }
 
