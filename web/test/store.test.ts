@@ -46,6 +46,19 @@ describe('前端客户端状态 reducer', () => {
     expect(s.feed.some(f => f.type === 'speech' && f.text === '诸位好汉听我说')).toBe(true);
   });
 
+  it('发言中途超时收到兜底 SPEECH 时无条件清空该座位半截 speech stream，保留其他座位流', () => {
+    let s = { ...initialClientState, entered: true };
+    s = reduceServerMessage(s, { type: 'stream', streamId: 'p1', kind: 'speech', seat: 3, text: '没说完的话', done: false });
+    s = reduceServerMessage(s, { type: 'stream', streamId: 'p2', kind: 'speech', seat: 4, text: '别人还在说', done: false });
+    expect(s.streams).toHaveLength(2);
+    s = reduceServerMessage(s, {
+      type: 'events',
+      events: [{ type: 'SPEECH', seat: 3, kind: 'speech', text: '（发言超时，主持人收尾）' }],
+    });
+    expect(s.streams.map(x => x.streamId)).toEqual(['p2']);
+    expect(s.feed.some(f => f.type === 'speech' && f.text === '（发言超时，主持人收尾）')).toBe(true);
+  });
+
   it('judge 流在打字中进 judgeLive，done 时归入 feed 并更新 lastJudgeText；重连失败清场回首页', () => {
     let s = { ...initialClientState, entered: true, roomCode: '123456' };
     s = reduceServerMessage(s, { type: 'stream', streamId: 'j1', kind: 'judge', seat: null, text: '天黑请', done: false });

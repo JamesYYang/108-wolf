@@ -134,7 +134,7 @@ export function reduceServerMessage(state: ClientGameState, msg: ServerMessage, 
       for (const e of msg.events) {
         if (e.type === 'SPEECH') {
           feedAdd.push({ id: nextId(), type: 'speech', seat: e.seat, kind: e.kind, text: e.text });
-          streams = streams.filter(s => !(s.kind === 'speech' && s.seat === e.seat && textsMatch(s.text, e.text)));
+          streams = streams.filter(s => !(s.kind === 'speech' && s.seat === e.seat));
         } else if (e.type === 'CHAT') {
           feedAdd.push({ id: nextId(), type: 'chat', seat: e.seat, text: e.text });
           streams = streams.filter(s => !(s.kind === 'chat' && s.seat === e.seat && textsMatch(s.text, e.text)));
