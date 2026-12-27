@@ -6,7 +6,9 @@
   "workspaces": ["shared", "server"],
   "scripts": {
     "test": "vitest run",
-    "simulate": "tsx server/scripts/simulate.ts"
+    "simulate": "tsx server/scripts/simulate.ts",
+    "start:server": "tsx server/src/main.ts",
+    "sim:online": "tsx server/scripts/sim-online.ts"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
