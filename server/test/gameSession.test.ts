@@ -19,7 +19,7 @@ function smartFakeLLM(): FakeLLMClient {
     const alive = extractArr(u, '存活座位');
     const mates = extractArr(u, '狼队友');
     const pk = extractArr(u, 'PK候选');
-    const selfMatch = /你是座位 (\d+) 号玩家/.exec(u);
+    const selfMatch = /你是座位 (\d+) 号玩家/.exec(req.system || '');
     const self = selfMatch ? Number(selfMatch[1]) : 0;
     const nonWolfPool = alive.filter(x => x !== self && !mates.includes(x));
     const otherAlive = alive.filter(x => x !== self);
@@ -73,7 +73,6 @@ describe('GameSession 联机与 AI 编排', () => {
   it('大厅管理、房主权限、AI 补位与人机标识隐藏；完整打到 GAME_OVER 且流式发言先于 SPEECH 事件到达', async () => {
     const inbox = new Map<string, ServerMessage[]>();
     const online = new Set<string>();
-    const sessionsRef: { current: GameSession | null } = { current: null };
     const session = new GameSession({
       roomCode: '123456',
       llm: smartFakeLLM(),
@@ -147,18 +146,37 @@ describe('GameSession 联机与 AI 编排', () => {
     expect(overMsg.reveal.filter(r => r.isHuman)).toHaveLength(3);
     expect(overMsg.diaries.length).toBeGreaterThan(0);
 
-    // 验证 typewriter stream 与最终 SPEECH 文本一致
+    // 验证 typewriter stream 拼接结果与随后 SPEECH 事件文本逐字一致
     const p1Msgs = inbox.get('p1')!;
-    const streams = p1Msgs.filter(m => m.type === 'stream' && m.kind === 'speech' && !m.done) as Extract<ServerMessage, { type: 'stream' }>[];
-    if (streams.length > 0) {
-      expect(streams[0].text.length).toBeGreaterThan(0);
-    }
+    const chunksByStream = new Map<string, { seat: number | null; text: string; firstIdx: number }>();
+    p1Msgs.forEach((m, idx) => {
+      if (m.type === 'stream' && m.kind === 'speech' && !m.done) {
+        const entry = chunksByStream.get(m.streamId) || { seat: m.seat, text: '', firstIdx: idx };
+        entry.text += m.text;
+        chunksByStream.set(m.streamId, entry);
+      }
+    });
+    const speechStreams = [...chunksByStream.values()].filter(s => s.text.length >= 4);
+    expect(speechStreams.length).toBeGreaterThan(0);
+
+    const eventsMsgs = p1Msgs
+      .map((m, idx) => ({ m, idx }))
+      .filter((x): x is { m: Extract<ServerMessage, { type: 'events' }>; idx: number } => x.m.type === 'events');
+    const hasMatchingLaterSpeech = speechStreams.some(st =>
+      eventsMsgs.some(({ m, idx }) =>
+        idx > st.firstIdx && m.events.some(e => e.type === 'SPEECH' && e.seat === st.seat && e.text === st.text)
+      )
+    );
+    expect(hasMatchingLaterSpeech).toBe(true);
+
+    const overMsgs = p1Msgs.filter((m): m is Extract<ServerMessage, { type: 'game_over' }> => m.type === 'game_over');
+    expect(overMsgs.some(m => m.usage.fallbacks === 0)).toBe(true);
 
     session.dispose();
   }, 25000);
 
-  it('LLM 全程故障抛错时走兜底策略照样打到 GAME_OVER，fallbacks > 0', async () => {
-    let overSeen = 0;
+  it('LLM 全程故障抛错时走兜底策略照样打到 GAME_OVER，且 game_over 的 usage.fallbacks > 0', async () => {
+    const overMsgs: Extract<ServerMessage, { type: 'game_over' }>[] = [];
     const deadLLM = new FakeLLMClient(() => { throw new Error('DeepSeek API down'); });
     const session = new GameSession({
       roomCode: '654321',
@@ -169,17 +187,20 @@ describe('GameSession 联机与 AI 编排', () => {
       callbacks: {
         sendToPlayer: () => {},
         broadcast: (msg) => {
-          if (msg.type === 'game_over') overSeen++;
+          if (msg.type === 'game_over') overMsgs.push(structuredClone(msg));
         },
       },
     });
     session.addPlayer('solo');
     session.startGame('solo'); // solo 是房主，其余 8 个席位全是 AI
-    await vi.waitFor(() => { expect(overSeen).toBeGreaterThan(0); }, { timeout: 30000 });
+    await vi.waitFor(() => {
+      expect(overMsgs.length).toBeGreaterThan(0);
+      expect(overMsgs.some(m => m.usage.fallbacks > 0)).toBe(true);
+    }, { timeout: 30000 });
     session.dispose();
   }, 35000);
 
-  it('掉线托管开关与重连恢复：autoHostByAI=false 时不接管，重连后补发原座位 view；规则问答有冷却且产生公开事件', async () => {
+  it('掉线连接状态标记与重连恢复补发原座位 view；规则问答有冷却且产生公开事件', async () => {
     const p1Msgs: ServerMessage[] = [];
     const session = new GameSession({
       roomCode: '111222',

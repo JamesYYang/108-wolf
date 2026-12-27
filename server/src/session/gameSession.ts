@@ -87,23 +87,23 @@ export class GameSession {
   isPlayerConnected(playerId: string): boolean { return this.connected.has(playerId); }
 
   hasPlayer(playerId: string): boolean {
-    if (this.status === 'LOBBY') return this.members.some(m => m.playerId === playerId);
-    return this.engine ? this.engine.getState().seats.some(s => s.playerId === playerId) : false;
+    return this.members.some(m => m.playerId === playerId);
   }
 
   getSeatForPlayer(playerId: string): number | null {
     if (!this.engine) return null;
-    return this.engine.getState().seats.find(s => s.playerId === playerId)?.seat ?? null;
+    return this.engine.getState().seats.find(s => s.isHuman && s.playerId === playerId)?.seat ?? null;
   }
 
   addPlayer(playerId: string): boolean {
     if (this.disposed) return false;
+    if (this.status !== 'LOBBY') return this.hasPlayer(playerId);
     if (this.members.some(m => m.playerId === playerId)) {
       this.connected.add(playerId);
       this.broadcastRoomState();
       return true;
     }
-    if (this.status !== 'LOBBY' || this.members.length >= this.boardSize) return false;
+    if (this.members.length >= this.boardSize) return false;
     const used = new Set(this.members.map(m => m.heroId));
     const candidates = HEROES.filter(h => !used.has(h.id));
     const heroId = this.rng.pick(candidates.length ? candidates : HEROES).id;
@@ -540,10 +540,10 @@ export class GameSession {
             this.fallbacks++;
           }
           if (!this.isFresh(gen, phase, deadline)) return;
-          if (chat) eng.submitAction(s.seat, { type: 'wolf_chat', text: chat });
+          if (chat) eng.submitAction(s.seat, { type: 'wolf_chat', text: chat }, Date.now());
           const nowWv = eng.getViewFor(s.seat).me.wolfVotes || {};
           if (eng.getPhase() === 'NIGHT_WOLF' && !Object.prototype.hasOwnProperty.call(nowWv, s.seat)) {
-            eng.submitAction(s.seat, { type: 'wolf_kill', targetSeat });
+            eng.submitAction(s.seat, { type: 'wolf_kill', targetSeat }, Date.now());
           }
         });
       }
@@ -572,7 +572,7 @@ export class GameSession {
               action = { type: 'seer_check', targetSeat: fallbackSeerTarget(view, seat, this.rng) };
               this.fallbacks++;
             }
-            if (this.isFresh(gen, phase, deadline)) eng.submitAction(seat, action);
+            if (this.isFresh(gen, phase, deadline)) eng.submitAction(seat, action, Date.now());
           } else if (phase === 'NIGHT_WITCH') {
             let action: PlayerAction = { type: 'witch_action', useAntidote: false, poisonTarget: null };
             try {
@@ -581,7 +581,7 @@ export class GameSession {
             } catch {
               this.fallbacks++;
             }
-            if (this.isFresh(gen, phase, deadline)) eng.submitAction(seat, action);
+            if (this.isFresh(gen, phase, deadline)) eng.submitAction(seat, action, Date.now());
           } else {
             let target: number | null = null;
             try {
@@ -589,7 +589,7 @@ export class GameSession {
             } catch {
               this.fallbacks++;
             }
-            if (this.isFresh(gen, phase, deadline)) eng.submitAction(seat, { type: 'hunter_shoot', targetSeat: target });
+            if (this.isFresh(gen, phase, deadline)) eng.submitAction(seat, { type: 'hunter_shoot', targetSeat: target }, Date.now());
           }
         });
       }
@@ -616,7 +616,7 @@ export class GameSession {
         await this.streamText(speaker, 'speech', text, gen);
         if (!this.isFresh(gen, phase, deadline)) return;
         if (eng.getViewFor(speaker).currentSpeakerSeat !== speaker) return;
-        eng.submitAction(speaker, { type: 'speech_submit', text });
+        eng.submitAction(speaker, { type: 'speech_submit', text }, Date.now());
       });
       return;
     }
@@ -642,7 +642,7 @@ export class GameSession {
           }
           if (!this.isFresh(gen, phase, deadline)) return;
           if (eng.getViewFor(s.seat).me.myVoteSubmitted) return;
-          eng.submitAction(s.seat, { type: 'vote', targetSeat: target });
+          eng.submitAction(s.seat, { type: 'vote', targetSeat: target }, Date.now());
         });
       }
       return;
@@ -677,7 +677,7 @@ export class GameSession {
       if (this.disposed || gen !== this.roundId || eng.getPhase() !== 'FREE_TALK') return;
       await this.streamText(seat, 'chat', r.text, gen);
       if (this.disposed || gen !== this.roundId || eng.getPhase() !== 'FREE_TALK') return;
-      eng.submitChat(seat, r.text);
+      eng.submitChat(seat, r.text, Date.now());
       this.afterEngineStep();
     } catch {
       // 自由讨论插话失败直接略过，不刷屏
