@@ -22,6 +22,17 @@ describe('梁山人设库', () => {
     const p = personaPrompt(22);
     expect(p).toContain('底牌');
   });
+
+  it('人设说话口吻现代化并明确禁用古风腔', () => {
+    for (const id of [22, 3]) {
+      const prompt = personaPrompt(id);
+      expect(prompt.includes('现代') || prompt.includes('大白话')).toBe(true);
+      expect(prompt.includes('严禁')).toBe(true);
+      expect(prompt.includes('现代')).toBe(true);
+      expect(prompt).toContain('禁用词黑名单');
+      expect(prompt).toContain('洒家');
+    }
+  });
 });
 
 describe('兜底动作策略', () => {

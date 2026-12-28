@@ -28,6 +28,13 @@ export function formatRecentEvents(events: PublicEvent[], seats: PublicSeat[], l
   return lines.join('\n') || '（暂无公开记录）';
 }
 
+export function pickSpeechLengthTier(rand: () => number): { key: 'short' | 'medium' | 'long'; min: number; max: number; label: string } {
+  const r = rand();
+  if (r < 0.32) return { key: 'short', min: 15, max: 42, label: '简短一句话表态（十几到四十字，说完就停）' };
+  if (r < 0.76) return { key: 'medium', min: 42, max: 85, label: '中等长度两三句话（四五十到八十字）' };
+  return { key: 'long', min: 85, max: 135, label: '稍详细一些的分析（八十五到一百三十字，把理由讲清楚，但别啰嗦）' };
+}
+
 export class PlayerAgent {
   private memoryNotes = '暂无长期笔记，凭当前观察判断。';
   private readonly diary: DiaryEntry[] = [];
@@ -36,6 +43,7 @@ export class PlayerAgent {
     public readonly seat: number,
     public readonly heroId: number,
     private readonly llm: LLMClient,
+    private readonly rand: () => number = Math.random,
   ) {}
 
   getDiary(): DiaryEntry[] {
@@ -92,7 +100,7 @@ export class PlayerAgent {
     const schema = z.object({ chat: z.string().max(100), targetSeat: z.number().int(), innerThought: z.string().max(300) });
     const mates = (view.me.wolfMates || []).join('、');
     const v = await this.askJson(view, 'AI_WOLF_NIGHT',
-      '现在是狼人夜间行动。你的狼队友座位号有：' + mates + '。先在狼队私密频道说一句简短商量（chat，1句话，不要重复别人已说的，可参考已有狼聊），再选定今晚要刀的平民或神职座位号 targetSeat（必须是存活非狼玩家，不可刀队友，不可刀自己），并写一句你的内心盘算 innerThought。JSON 格式：{"chat":"...","targetSeat":数字,"innerThought":"..."}',
+      '现在是狼人夜间行动。你的狼队友座位号有：' + mates + '。先在狼队私密频道说一句简短商量（chat，狼队夜间密语也是现代口语短句，比如“刀3吧”“3像女巫，砍3”“别刀5，留着扛推”“听你的”这种几个字到一句话的大白话，不要古文腔，不要重复别人已说的，可参考已有狼聊），再选定今晚要刀的平民或神职座位号 targetSeat（必须是存活非狼玩家，不可刀队友，不可刀自己），并写一句你的内心盘算 innerThought。JSON 格式：{"chat":"...","targetSeat":数字,"innerThought":"..."}',
       schema);
     const matesSet = new Set(view.me.wolfMates || []);
     const target = view.seats.find(s => s.seat === v.targetSeat);
@@ -143,8 +151,9 @@ export class PlayerAgent {
 
   async speech(view: PlayerView, occasionLabel: string): Promise<{ text: string; innerThought: string }> {
     const schema = z.object({ speech: z.string().min(2).max(200), innerThought: z.string().max(300) });
+    const tier = pickSpeechLengthTier(this.rand);
     const v = await this.askJson(view, 'AI_SPEECH',
-      '现在轮到你在「' + occasionLabel + '」发言。请结合你的底牌、已知信息、前面人的发言和你的梁山人设发言（80~150字，自然口语，像真人桌游玩家，不要背书）。策略提示：好人可分析逻辑、适度跳身份报信息或藏身份；狼人可表水、带节奏、悍跳或搅浑水，但发言中绝不能暴露狼队友真实身份给好人（除非你决定悍跳卖队友）。JSON：{"speech":"公开发言内容","innerThought":"你的真实想法"}', schema);
+      '现在轮到你在「' + occasionLabel + '」发言。本次长度档位要求：' + tier.label + '，目标 ' + tier.min + '~' + tier.max + ' 字左右（是参考区间不是必须写满，意思说完就立刻收尾，绝不为了凑字数重复观点或加客套话！）风格要求：用现代真人大白话聊狼人杀，像人在手机上快速打字一样自然，直接切入你的观点/质疑/站边/身份声明，60%以上的概率不要用任何称呼和开场白直接说第一句正事；性格只体现在语气和逻辑习惯上，绝不说古文。可以结合底牌报验人/表水/悍跳/质疑前面的人，但绝不暴露狼队友真实身份（除非故意卖队友战术）。JSON 格式：{"speech":"...","innerThought":"..."}', schema);
     const text = v.speech.trim().slice(0, 200);
     if (!text) throw new Error('空白发言');
     this.pushThought(view, 'speech', v.innerThought);
@@ -171,8 +180,10 @@ export class PlayerAgent {
 
   async freeTalk(view: PlayerView): Promise<{ shouldSpeak: boolean; text: string; innerThought: string }> {
     const schema = z.object({ shouldSpeak: z.boolean(), speech: z.string().max(120), innerThought: z.string().max(200) });
+    const r = this.rand();
+    const lenHint = r < 0.45 ? '超短插话（5~20字，一两句话带过去）' : r < 0.8 ? '短插话（15~40字）' : '稍多一点（30~60字）';
     const v = await this.askJson(view, 'AI_FREE_TALK',
-      '现在是自由公聊讨论环节（只有约40秒，不允许长篇大论）。判断你是否想插一句话（比如回应别人对你的质疑、补充关键信息、跟风或带一句话节奏）。如果不想说话 shouldSpeak 填 false；想说则 shouldSpeak 填 true 并给一句简短口语（15~60字）。JSON：{"shouldSpeak":布尔,"speech":"...","innerThought":"..."}', schema, 300);
+      '现在是自由公聊讨论环节（只有约40秒，不允许长篇大论）。判断你是否想插一句话（比如回应别人对你的质疑、补充关键信息、跟风或带一句话节奏）。本次插话长度提示：' + lenHint + '。插话要像聊天室插话一样短而随意：像群里聊天随口接一句，不要正式发言腔，不要喊口号/称呼，用现代大白话，不要古文腔。如果不想说话 shouldSpeak 填 false；想说则 shouldSpeak 填 true。JSON：{"shouldSpeak":布尔,"speech":"...","innerThought":"..."}', schema, 300);
     const text = v.speech.trim().slice(0, 120);
     if (!v.shouldSpeak || !text) return { shouldSpeak: false, text: '', innerThought: v.innerThought };
     this.pushThought(view, 'free_talk', v.innerThought);
