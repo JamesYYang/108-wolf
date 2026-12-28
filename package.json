@@ -2,16 +2,29 @@
   "name": "ai-werewolf-shuihu",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22" },
-  "workspaces": ["shared", "server"],
+  "engines": {
+    "node": ">=22"
+  },
+  "workspaces": [
+    "shared",
+    "server",
+    "web"
+  ],
   "scripts": {
     "test": "vitest run",
     "simulate": "tsx server/scripts/simulate.ts",
     "start:server": "tsx server/src/main.ts",
-    "sim:online": "tsx server/scripts/sim-online.ts"
+    "sim:online": "tsx server/scripts/sim-online.ts",
+    "dev": "npm run start:server",
+    "dev:web": "npm run dev -w @wolf/web",
+    "build:web": "npm run build -w @wolf/web",
+    "avatars": "tsx scripts/prepare-avatars.ts",
+    "smoke:ui": "tsx scripts/smoke-ui.ts"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
+    "playwright-core": "^1.49.1",
+    "sharp": "^0.35.6",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
     "vitest": "^3.0.5"
