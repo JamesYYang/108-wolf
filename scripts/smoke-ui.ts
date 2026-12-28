@@ -126,6 +126,8 @@ async function main(): Promise<void> {
     const isNight = await pageA.locator('.app-shell').evaluate(el => el.classList.contains('theme-night'));
     if (!isNight) throw new Error('开局根节点应为 theme-night，实际: ' + nightClass);
     const nightBg = await pageA.locator('.app-shell').evaluate(el => getComputedStyle(el).backgroundImage);
+    const nightOverlayOpacity = await pageA.locator('.app-shell').evaluate(el => getComputedStyle(el, '::after').opacity);
+    if (nightOverlayOpacity !== '0') throw new Error('夜晚白昼遮罩层 opacity 应为 0，实际: ' + nightOverlayOpacity);
     const nightBadge = await pageA.locator('.daynight-badge.night-badge').innerText();
 
     const chatBox = await pageA.locator('.chat-panel').boundingBox();
@@ -133,14 +135,53 @@ async function main(): Promise<void> {
       throw new Error('议事面板尺寸不足: ' + JSON.stringify(chatBox) + '（期望宽>=450、高>=650）');
     }
 
+    // 矮屏笔记本分辨率下座位网格不得与法官横幅或底部操作面板重叠
+    for (const vp of [{ width: 1280, height: 720 }, { width: 1366, height: 768 }]) {
+      await pageA.setViewportSize(vp);
+      await pageA.waitForTimeout(150);
+      await pageA.locator('.game-main').evaluate(el => { el.scrollTop = 0; });
+      const judgeBox = await pageA.locator('.judge-banner').boundingBox();
+      const gridBox = await pageA.locator('.seats-grid').boundingBox();
+      const actionBox = await pageA.locator('.action-panel').boundingBox();
+      if (!judgeBox || !gridBox || !actionBox) {
+        throw new Error('矮屏布局元素缺失: ' + JSON.stringify({ vp, judgeBox, gridBox, actionBox }));
+      }
+      const noJudgeOverlap = gridBox.y >= judgeBox.y + judgeBox.height - 2;
+      const noActionOverlap = gridBox.y + gridBox.height <= actionBox.y + 2;
+      if (!noJudgeOverlap || !noActionOverlap) {
+        throw new Error('矮屏座位网格重叠 (' + vp.width + 'x' + vp.height + '): ' + JSON.stringify({ judgeBox, gridBox, actionBox }));
+      }
+      const scrollable = await pageA.locator('.game-main').evaluate(el => {
+        el.scrollTop = el.scrollHeight;
+        const ok = el.scrollTop > 0 || el.scrollHeight <= el.clientHeight;
+        el.scrollTop = 0;
+        return ok;
+      });
+      if (!scrollable) throw new Error('矮屏 .game-main 无法内部滚动 (' + vp.width + 'x' + vp.height + ')');
+      console.log('矮屏无重叠确认: ' + vp.width + 'x' + vp.height);
+    }
+    await pageA.setViewportSize({ width: 1366, height: 900 });
+
     await pageA.waitForSelector('.app-shell.theme-day', { timeout: 20000 });
-    await pageA.waitForTimeout(800);
+    await pageA.waitForTimeout(1250);
     await pageA.screenshot({ path: 'tmp/ui-5-day-game.png', fullPage: true });
 
     const dayClass = await pageA.locator('.app-shell').getAttribute('class');
-    const dayBg = await pageA.locator('.app-shell').evaluate(el => getComputedStyle(el).backgroundImage);
-    if (dayBg === nightBg) {
-      throw new Error('白天背景与夜晚背景未发生变化: ' + dayBg);
+    const dayOverlay = await pageA.locator('.app-shell').evaluate(el => ({
+      bg: getComputedStyle(el, '::after').backgroundImage,
+      opacity: getComputedStyle(el, '::after').opacity,
+      bannerOnTop: (() => {
+        const banner = document.querySelector('.judge-banner');
+        if (!banner) return false;
+        const r = banner.getBoundingClientRect();
+        return Boolean(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest('.judge-banner'));
+      })(),
+    }));
+    if (dayOverlay.opacity !== '1' || !dayOverlay.bg.includes('gradient') || dayOverlay.bg === nightBg) {
+      throw new Error('白天渐变遮罩层未正确生效: ' + JSON.stringify(dayOverlay));
+    }
+    if (!dayOverlay.bannerOnTop) {
+      throw new Error('白天渐变遮罩层覆盖了面板内容或拦截层级异常');
     }
     const dayBadge = await pageA.locator('.daynight-badge.day-badge').innerText();
 

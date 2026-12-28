@@ -11,13 +11,13 @@ try {
 async function main(): Promise<void> {
   const { client, mode } = buildLLMClientFromEnv();
   const port = Number(process.env.PORT || 3001);
-  const parsePositiveInt = (raw: string | undefined): number | undefined => {
+  const parseNonNegativeInt = (raw: string | undefined): number | undefined => {
     if (!raw) return undefined;
     const n = Number.parseInt(raw, 10);
-    return Number.isInteger(n) && n > 0 ? n : undefined;
+    return Number.isInteger(n) && n >= 0 ? n : undefined;
   };
-  const streamDelayMs = parsePositiveInt(process.env.AI_STREAM_DELAY_MS);
-  const turnDelayMs = parsePositiveInt(process.env.AI_TURN_DELAY_MS);
+  const streamDelayMs = parseNonNegativeInt(process.env.AI_STREAM_DELAY_MS);
+  const turnDelayMs = parseNonNegativeInt(process.env.AI_TURN_DELAY_MS);
   const server = new WsServer({
     port,
     llm: client,

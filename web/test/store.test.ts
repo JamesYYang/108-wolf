@@ -75,6 +75,23 @@ describe('前端客户端状态 reducer', () => {
     expect(s.errorBanner).toContain('重连失败');
   });
 
+  it('未知 streamId 的 done 帧不复活空气泡', () => {
+    const s: ClientGameState = { ...initialClientState, entered: true };
+    const next = reduceServerMessage(s, { type: 'stream', streamId: 'gone', kind: 'speech', seat: 2, text: '', done: true });
+    expect(next).toBe(s);
+    expect(next.streams).toEqual([]);
+  });
+
+  it('旧 streamId 的法官 done 帧不会清除当前更新的 judgeLive 或写入 feed', () => {
+    let s: ClientGameState = { ...initialClientState, entered: true };
+    s = reduceServerMessage(s, { type: 'stream', streamId: 'j-new', kind: 'judge', seat: null, text: '新一局旁白', done: false });
+    const before = s;
+    const next = reduceServerMessage(s, { type: 'stream', streamId: 'j-old', kind: 'judge', seat: null, text: '旧旁白', done: true });
+    expect(next).toBe(before);
+    expect(next.judgeLive).toEqual({ streamId: 'j-new', text: '新一局旁白' });
+    expect(next.feed.some(f => f.type === 'judge' && f.text.includes('旧旁白'))).toBe(false);
+  });
+
   it('room_state 从 GAME_OVER 回到 LOBBY 时清空旧局 view/feed/gameOver；game_over 第二次更新评语', () => {
     let s: ClientGameState = {
       ...initialClientState, entered: true, status: 'GAME_OVER' as const, roomCode: '123456',

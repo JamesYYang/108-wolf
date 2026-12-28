@@ -76,7 +76,7 @@ export function GameScreen({ state, onAction, onChat, onAskJudge, onRestart, onL
     if (stickBottomRef.current && listRef.current) {
       listRef.current.scrollTop = listRef.current.scrollHeight;
     }
-  }, [state.feed, state.streams, feedTab]);
+  }, [state.feed, state.streams, feedTab, feedFontSize]);
 
   function handleFeedScroll(e: UIEvent<HTMLDivElement>) {
     const el = e.currentTarget;
@@ -253,10 +253,10 @@ export function GameScreen({ state, onAction, onChat, onAskJudge, onRestart, onL
         <div className="action-panel">
           <div className="identity-card">
             <div className="seat-sub">我的梁山化身 · {myHero.star}</div>
-            <div className="my-hero-line" style={{ fontFamily: 'var(--font-kai)', fontSize: 18, marginTop: 2 }}>
+            <div className="my-hero-line id-hero-name" style={{ fontFamily: 'var(--font-kai)', fontSize: 18, marginTop: 2 }}>
               {myHero.nickname} · {myHero.name}
             </div>
-            <div className="role-name-big" style={view.me.role === 'wolf' ? { color: '#ff8a7a' } : undefined}>
+            <div className={'role-name-big' + (view.me.role === 'wolf' ? ' role-wolf' : '')}>
               底牌：{ROLE_LABELS[view.me.role]}
             </div>
             <div className="seat-sub" style={{ lineHeight: 1.6 }}>{roleHint(view.me.role)}</div>
@@ -266,19 +266,19 @@ export function GameScreen({ state, onAction, onChat, onAskJudge, onRestart, onL
               )}
               {view.me.role === 'seer' && (
                 <div>
-                  <div style={{ color: '#e8c87e', marginBottom: 2 }}>验人记录：</div>
+                  <div className="id-hero-name" style={{ marginBottom: 2 }}>验人记录：</div>
                   {(view.me.seerResults || []).length === 0 ? '尚未查验' : (view.me.seerResults || []).map((r, i) => (
-                    <div key={i} style={{ color: r.isWolf ? '#ff9a8f' : '#9be0ae' }}>
+                    <div key={i} className={r.isWolf ? 'id-danger-text' : 'id-good-text'}>
                       {labelOf(r.seat)} → {r.isWolf ? '狼人（查杀）' : '好人（金水）'}
                     </div>
                   ))}
                 </div>
               )}
               {view.me.role === 'wolf' && (
-                <div style={{ color: '#ffb3ab' }}>狼队友座位：{(view.me.wolfMates || []).join('、') || '无'} 号</div>
+                <div className="id-wolf-accent">狼队友座位：{(view.me.wolfMates || []).join('、') || '无'} 号</div>
               )}
               {view.me.role === 'hunter' && <div>猎人：被刀或放逐可开枪，被毒不可开枪</div>}
-              {!view.me.alive && <div style={{ color: '#ff9a8f', marginTop: 6 }}>你已出局 · 灵魂观战中（不可发言投票）</div>}
+              {!view.me.alive && <div className="id-muted-dead" style={{ marginTop: 6 }}>你已出局 · 灵魂观战中（不可发言投票）</div>}
             </div>
             <div style={{ marginTop: 12 }}>
               <button className="btn btn-ghost btn-sm" onClick={onLeave}>退出聚义厅回首页</button>
@@ -292,7 +292,7 @@ export function GameScreen({ state, onAction, onChat, onAskJudge, onRestart, onL
             {view.phase === 'NIGHT_WOLF' && isMeWolfAlive && (
               <>
                 <div className="wolf-chat-box">
-                  <div style={{ color: '#ffb3ab', fontSize: 12, marginBottom: 6, fontWeight: 700 }}>狼队密语（仅存活狼可见）</div>
+                  <div className="id-danger-text" style={{ fontSize: 12, marginBottom: 6, fontWeight: 700 }}>狼队密语（仅存活狼可见）</div>
                   <div className="wolf-chat-list">
                     {(view.me.wolfChat || []).length === 0 ? '（还没有狼开口，先商量一下今晚战术）' : (view.me.wolfChat || []).map((c, i) => (
                       <div key={i}>{labelOf(c.seat)}：{c.text}</div>

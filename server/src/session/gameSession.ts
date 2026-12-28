@@ -480,14 +480,14 @@ export class GameSession {
     const chars = [...text];
     if (this.streamDelayMs <= 0) {
       for (let i = 0; i < chars.length; i += 50) {
-        if (this.disposed || gen !== this.roundId) break;
+        if (this.disposed || gen !== this.roundId) return;
         const piece = chars.slice(i, i + 50).join('');
         this.callbacks.broadcast({ type: 'stream', streamId, kind, seat, text: piece, done: false });
       }
     } else {
       let i = 0;
       while (i < chars.length) {
-        if (this.disposed || gen !== this.roundId) break;
+        if (this.disposed || gen !== this.roundId) return;
         const step = this.rng.next() < 0.5 ? 2 : 3;
         const piece = chars.slice(i, i + step).join('');
         i += step;
@@ -498,7 +498,7 @@ export class GameSession {
         await sleep(delay);
       }
     }
-    if (!this.disposed) {
+    if (!this.disposed && gen === this.roundId) {
       this.callbacks.broadcast({ type: 'stream', streamId, kind, seat, text: '', done: true });
     }
   }

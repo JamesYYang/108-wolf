@@ -110,4 +110,20 @@ describe('GameSession 拟人打字与发言节奏', () => {
       session.dispose();
     }
   });
+
+  it('流式中途 roundId 变更时立即中止且不发送过期 done 帧', async () => {
+    const { session, messages } = makeSession({ streamDelayMs: 60, turnDelayMs: 0 });
+    try {
+      const run = internals(session).streamText(null, 'judge', '夜色深沉，各位梁山好汉务必小心身边的狼人。'.repeat(4), 0);
+      setTimeout(() => {
+        (session as unknown as { roundId: number }).roundId += 1;
+      }, 50);
+      await run;
+      const streamMsgs = messages.map(x => x.msg).filter((m): m is Extract<ServerMessage, { type: 'stream' }> => m.type === 'stream');
+      expect(streamMsgs.length).toBeGreaterThan(0);
+      expect(streamMsgs.every(m => !m.done)).toBe(true);
+    } finally {
+      session.dispose();
+    }
+  });
 });
