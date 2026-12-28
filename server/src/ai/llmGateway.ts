@@ -34,12 +34,13 @@ export interface LLMGatewayConfig {
   retryBaseMs?: number;
   defaultTimeoutMs?: number;
   fetchImpl?: typeof fetch;
+  enableThinking?: boolean;
 }
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
 export class LLMGateway implements LLMClient {
-  private readonly cfg: Required<Omit<LLMGatewayConfig, 'fetchImpl'>> & { fetchImpl: typeof fetch };
+  private readonly cfg: Required<Omit<LLMGatewayConfig, 'fetchImpl' | 'enableThinking'>> & { fetchImpl: typeof fetch; enableThinking?: boolean };
   private active = 0;
   private queue: (() => void)[] = [];
   private usage: UsageStats = { promptTokens: 0, completionTokens: 0, calls: 0 };
@@ -54,6 +55,7 @@ export class LLMGateway implements LLMClient {
       retryBaseMs: config.retryBaseMs ?? 300,
       defaultTimeoutMs: config.defaultTimeoutMs ?? 30000,
       fetchImpl: config.fetchImpl ?? fetch,
+      enableThinking: config.enableThinking,
     };
   }
 
@@ -95,6 +97,7 @@ export class LLMGateway implements LLMClient {
             max_tokens: req.maxTokens ?? 500,
           };
           if (req.json) body.response_format = { type: 'json_object' };
+          if (this.cfg.enableThinking !== undefined) body.enable_thinking = this.cfg.enableThinking;
           const resp = await this.cfg.fetchImpl(url, {
             method: 'POST',
             headers: {
