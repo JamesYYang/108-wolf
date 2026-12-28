@@ -7,6 +7,8 @@ export function buildLLMClientFromEnv(env: NodeJS.ProcessEnv = process.env): { c
   if (apiKey) {
     const n = Number(env.LLM_CONCURRENCY || 4);
     const concurrency = Number.isInteger(n) && n >= 1 ? n : 4;
+    const rawThink = env.LLM_ENABLE_THINKING?.trim().toLowerCase();
+    const enableThinking = rawThink === 'true' ? true : rawThink === 'false' ? false : undefined;
     return {
       mode: 'live',
       client: new LLMGateway({
@@ -14,6 +16,7 @@ export function buildLLMClientFromEnv(env: NodeJS.ProcessEnv = process.env): { c
         baseUrl: (env.LLM_BASE_URL || 'https://api.deepseek.com').trim(),
         model: (env.LLM_MODEL || 'deepseek-chat').trim(),
         concurrency,
+        enableThinking,
       }),
     };
   }

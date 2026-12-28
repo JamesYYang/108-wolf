@@ -94,3 +94,16 @@ describe('completeJson 与 FakeLLMClient', () => {
     expect(fake.calls).toHaveLength(2);
   });
 });
+
+describe('LLMGateway enable_thinking 参数透传', () => {
+  it('配置 enableThinking 时写入 enable_thinking，未配置时不带该字段', async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const fakeFetch: typeof fetch = async (_u, init) => { bodies.push(JSON.parse(String(init?.body))); return okJson('ok'); };
+    const gw1 = new LLMGateway({ baseUrl: 'https://x.test', apiKey: 'k', model: 'm', maxRetries: 0, enableThinking: false, fetchImpl: fakeFetch });
+    await gw1.complete({ system: 's', user: 'u' });
+    expect(bodies[0].enable_thinking).toBe(false);
+    const gw2 = new LLMGateway({ baseUrl: 'https://x.test', apiKey: 'k', model: 'm', maxRetries: 0, fetchImpl: fakeFetch });
+    await gw2.complete({ system: 's', user: 'u' });
+    expect('enable_thinking' in bodies[1]).toBe(false);
+  });
+});
