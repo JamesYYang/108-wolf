@@ -3,9 +3,11 @@ import { useWolfSocket } from './hooks/useWolfSocket';
 import { HomeScreen } from './components/HomeScreen';
 import { LobbyScreen } from './components/LobbyScreen';
 import { GameScreen } from './components/GameScreen';
+import { RulesModal } from './components/RulesModal';
 
 export function App() {
   const { state, send, createRoom, joinRoom, leaveToHome, clearError } = useWolfSocket();
+  const [rulesOpen, setRulesOpen] = useState(false);
   const [initialRoomCode] = useState<string>(() => {
     const raw = new URLSearchParams(window.location.search).get('room') || '';
     return raw.replace(/\D/g, '').slice(0, 6);
@@ -39,6 +41,7 @@ export function App() {
       <header className="topbar">
         <div className="brand">梁山狼人杀 · 聚义厅</div>
         <div className="topbar-right">
+          <button className="btn btn-sm rules-entry-btn" onClick={() => setRulesOpen(true)}>规则说明</button>
           {inGame && themeMode === 'night' && <span className="daynight-badge night-badge">夜 · 月黑风高</span>}
           {inGame && themeMode === 'day' && <span className="daynight-badge day-badge">昼 · 天光已亮</span>}
           {state.entered && state.roomCode && <span>房号 {state.roomCode}</span>}
@@ -81,6 +84,8 @@ export function App() {
           onLeave={leaveToHome}
         />
       )}
+
+      {rulesOpen && <RulesModal onClose={() => setRulesOpen(false)} />}
     </div>
   );
 }
