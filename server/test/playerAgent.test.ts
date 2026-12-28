@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { GameEngine } from '../src/engine/GameEngine';
 import { FakeLLMClient } from '../src/ai/fakeLLM';
-import { PlayerAgent, formatRecentEvents } from '../src/ai/playerAgent';
+import { PlayerAgent, formatRecentEvents, pickSpeechLengthTier } from '../src/ai/playerAgent';
 
 function pushWolvesToSeer(g: GameEngine): void {
   for (const w of g.getState().seats.filter(s => s.role === 'wolf')) {
@@ -51,6 +51,34 @@ describe('PlayerAgent 人设 AI 玩家', () => {
     expect(agent.getDiary()[0].thought).toBe('先装一装');
     expect(llm.calls[0].system).toContain('【说话口吻】');
     expect(firstRole).toBeTruthy();
+  });
+
+  it('pickSpeechLengthTier 按固定随机值映射到不同长短档位', () => {
+    const s = pickSpeechLengthTier(() => 0.1);
+    const m = pickSpeechLengthTier(() => 0.5);
+    const l = pickSpeechLengthTier(() => 0.9);
+    expect(s.key).toBe('short');
+    expect(m.key).toBe('medium');
+    expect(l.key).toBe('long');
+    expect(s.min).toBe(15);
+    expect(s.max).toBe(42);
+    expect(m.min).toBe(42);
+    expect(m.max).toBe(85);
+    expect(l.min).toBe(85);
+    expect(l.max).toBe(135);
+  });
+
+  it('speech prompt 包含本次长度档位与对应字数区间，并使用现代口语要求', async () => {
+    const g = new GameEngine({ boardSize: 9, humans: [], seed: 42, now: 0 });
+    const seat = g.getState().seats[0];
+    const llm = new FakeLLMClient(() => JSON.stringify({ speech: '我感觉3号有点聊爆了，先过。', innerThought: '随便说说' }));
+    const agent = new PlayerAgent(seat.seat, seat.heroId, llm, () => 0.1);
+    await agent.speech(g.getViewFor(seat.seat), '白天正式发言');
+    const prompt = llm.calls[0].user;
+    expect(prompt).toContain('本次长度档位');
+    expect(prompt).toContain('15');
+    expect(prompt).toContain('42');
+    expect(prompt).toContain('现代真人大白话');
   });
 
   it('formatRecentEvents 长度受控且把座位号映射为带名字的短句', () => {
