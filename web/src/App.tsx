@@ -11,6 +11,21 @@ export function App() {
     return raw.replace(/\D/g, '').slice(0, 6);
   });
 
+  const inGame = state.entered && state.status !== 'LOBBY';
+  const phase = state.view?.phase;
+  const themeMode: 'lobby' | 'night' | 'day' = !inGame
+    ? 'lobby'
+    : !phase || phase === 'NIGHT_WOLF' || phase === 'NIGHT_SEER' || phase === 'NIGHT_WITCH'
+      ? 'night'
+      : 'day';
+
+  useEffect(() => {
+    document.body.classList.toggle('in-game', inGame);
+    return () => {
+      document.body.classList.remove('in-game');
+    };
+  }, [inGame]);
+
   useEffect(() => {
     const url = new URL(window.location.href);
     if (state.entered && state.roomCode) url.searchParams.set('room', state.roomCode);
@@ -20,10 +35,12 @@ export function App() {
   }, [state.entered, state.roomCode, initialRoomCode]);
 
   return (
-    <div className="app-shell">
+    <div className={'app-shell' + (inGame ? ' in-game' : '') + (themeMode === 'night' ? ' theme-night' : themeMode === 'day' ? ' theme-day' : '')}>
       <header className="topbar">
         <div className="brand">梁山狼人杀 · 聚义厅</div>
         <div className="topbar-right">
+          {inGame && themeMode === 'night' && <span className="daynight-badge night-badge">夜 · 月黑风高</span>}
+          {inGame && themeMode === 'day' && <span className="daynight-badge day-badge">昼 · 天光已亮</span>}
           {state.entered && state.roomCode && <span>房号 {state.roomCode}</span>}
           <span className={'conn-pill ' + (state.connected ? 'online' : 'offline')}>
             {state.connected ? '已连接' : '连接断开，重连中…'}

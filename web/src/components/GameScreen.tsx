@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type UIEvent } from 'react';
 import { getHeroById } from '@wolf/shared';
 import type { PlayerAction, PlayerView } from '@wolf/shared';
 import type { ClientGameState } from '../state/store';
@@ -51,6 +51,10 @@ export function GameScreen({ state, onAction, onChat, onAskJudge, onRestart, onL
   const [judgeQuestion, setJudgeQuestion] = useState('');
   const [localPending, setLocalPending] = useState(false);
   const [overDismissed, setOverDismissed] = useState(false);
+  const [feedTab, setFeedTab] = useState<'all' | 'formal'>('all');
+  const [feedFontSize, setFeedFontSize] = useState(16);
+  const stickBottomRef = useRef(true);
+  const [showJumpToBottom, setShowJumpToBottom] = useState(false);
   const listRef = useRef<HTMLDivElement | null>(null);
 
   const phase = view?.phase;
@@ -69,10 +73,33 @@ export function GameScreen({ state, onAction, onChat, onAskJudge, onRestart, onL
   }, [state.gameOver]);
 
   useEffect(() => {
-    if (listRef.current) {
+    if (stickBottomRef.current && listRef.current) {
       listRef.current.scrollTop = listRef.current.scrollHeight;
     }
-  }, [state.feed, state.streams]);
+  }, [state.feed, state.streams, feedTab]);
+
+  function handleFeedScroll(e: UIEvent<HTMLDivElement>) {
+    const el = e.currentTarget;
+    const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const nearBottom = dist < 90;
+    stickBottomRef.current = nearBottom;
+    setShowJumpToBottom(!nearBottom);
+  }
+
+  function switchFeedTab(tab: 'all' | 'formal') {
+    setFeedTab(tab);
+    stickBottomRef.current = true;
+    setShowJumpToBottom(false);
+    requestAnimationFrame(() => {
+      if (listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight;
+    });
+  }
+
+  function jumpToBottom() {
+    if (listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight;
+    stickBottomRef.current = true;
+    setShowJumpToBottom(false);
+  }
 
   const countdown = useCountdown(view && view.deadlineTs !== null ? view.deadlineTs : null, view);
 
@@ -214,7 +241,7 @@ export function GameScreen({ state, onAction, onChat, onAskJudge, onRestart, onL
                     if (isValidTarget(s.seat)) setSelectedSeat(prev => (prev === s.seat ? null : s.seat));
                   }}
                 >
-                  <HeroAvatar heroId={s.heroId} name={s.name} size={72} dead={!s.alive} speaking={s.isSpeaking} badge={badge} badgeTone={badgeTone} />
+                  <HeroAvatar heroId={s.heroId} name={s.name} size={84} dead={!s.alive} speaking={s.isSpeaking} badge={badge} badgeTone={badgeTone} />
                   <div className="seat-name">{s.seat}号 · {s.nickname}{s.name}{s.seat === view.seatId ? '（你）' : ''}</div>
                   <div className="seat-sub">{!s.alive ? '已出局' : pkActive ? 'PK 候选' : '在座'}</div>
                 </div>
@@ -226,7 +253,7 @@ export function GameScreen({ state, onAction, onChat, onAskJudge, onRestart, onL
         <div className="action-panel">
           <div className="identity-card">
             <div className="seat-sub">我的梁山化身 · {myHero.star}</div>
-            <div style={{ fontFamily: 'var(--font-kai)', fontSize: 18, color: '#e8c87e', marginTop: 2 }}>
+            <div className="my-hero-line" style={{ fontFamily: 'var(--font-kai)', fontSize: 18, marginTop: 2 }}>
               {myHero.nickname} · {myHero.name}
             </div>
             <div className="role-name-big" style={view.me.role === 'wolf' ? { color: '#ff8a7a' } : undefined}>
@@ -260,7 +287,7 @@ export function GameScreen({ state, onAction, onChat, onAskJudge, onRestart, onL
 
           <div className="action-controls">
             <div className="action-hint">{phaseHint(view)}</div>
-            {state.errorBanner && <div style={{ color: '#ff9a8f', fontSize: 13 }}>{state.errorBanner}</div>}
+            {state.errorBanner && <div className="action-error-text" style={{ fontSize: 13 }}>{state.errorBanner}</div>}
 
             {view.phase === 'NIGHT_WOLF' && isMeWolfAlive && (
               <>
@@ -468,11 +495,45 @@ export function GameScreen({ state, onAction, onChat, onAskJudge, onRestart, onL
       </div>
 
       <div className="chat-panel">
-        <div style={{ padding: '12px 14px', borderBottom: '1px solid var(--gold-dim)', fontFamily: 'var(--font-kai)', color: '#e8c87e', fontSize: 16 }}>
-          聚义厅议事记录
+        <div className="chat-header">
+          <span className="chat-header-title">聚义厅议事记录</span>
+          <div className="chat-header-tools">
+            <button
+              type="button"
+              className={'feed-tab-btn' + (feedTab === 'all' ? ' active' : '')}
+              onClick={() => switchFeedTab('all')}
+            >全部记录</button>
+            <button
+              type="button"
+              className={'feed-tab-btn' + (feedTab === 'formal' ? ' active' : '')}
+              onClick={() => switchFeedTab('formal')}
+            >正式发言/复盘</button>
+            <button
+              type="button"
+              className="feed-font-btn"
+              aria-label="缩小议事文字"
+              disabled={feedFontSize <= 14}
+              onClick={() => setFeedFontSize(s => Math.max(14, s - 1))}
+            >A-</button>
+            <button
+              type="button"
+              className="feed-font-btn"
+              aria-label="放大议事文字"
+              disabled={feedFontSize >= 22}
+              onClick={() => setFeedFontSize(s => Math.min(22, s + 1))}
+            >A+</button>
+          </div>
         </div>
-        <div className="feed-list" ref={listRef}>
-          {state.feed.map(f => {
+        <div
+          className="feed-list"
+          ref={listRef}
+          onScroll={handleFeedScroll}
+          style={{ '--feed-font-size': feedFontSize + 'px' } as CSSProperties}
+        >
+          {(feedTab === 'formal'
+            ? state.feed.filter(f => f.type === 'speech' || f.type === 'system' || f.type === 'judge')
+            : state.feed
+          ).map(f => {
             if (f.type === 'judge') return <div key={f.id} className="feed-item judge">公孙胜：{f.text}</div>;
             if (f.type === 'speech') {
               const tag = f.kind === 'last_words' ? '遗言' : f.kind === 'pk' ? 'PK' : '发言';
@@ -498,6 +559,9 @@ export function GameScreen({ state, onAction, onChat, onAskJudge, onRestart, onL
               </div>
             ))}
           </div>
+        )}
+        {showJumpToBottom && (
+          <button type="button" className="jump-bottom-btn" onClick={jumpToBottom}>↓ 有新消息，回到底部</button>
         )}
       </div>
 

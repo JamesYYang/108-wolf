@@ -11,7 +11,19 @@ try {
 async function main(): Promise<void> {
   const { client, mode } = buildLLMClientFromEnv();
   const port = Number(process.env.PORT || 3001);
-  const server = new WsServer({ port, llm: client });
+  const parsePositiveInt = (raw: string | undefined): number | undefined => {
+    if (!raw) return undefined;
+    const n = Number.parseInt(raw, 10);
+    return Number.isInteger(n) && n > 0 ? n : undefined;
+  };
+  const streamDelayMs = parsePositiveInt(process.env.AI_STREAM_DELAY_MS);
+  const turnDelayMs = parsePositiveInt(process.env.AI_TURN_DELAY_MS);
+  const server = new WsServer({
+    port,
+    llm: client,
+    ...(streamDelayMs !== undefined ? { streamDelayMs } : {}),
+    ...(turnDelayMs !== undefined ? { turnDelayMs } : {}),
+  });
   const actualPort = await server.start();
   console.log('[水浒狼人杀] 服务端已启动，端口: ' + actualPort + '，AI 模式: ' + (mode === 'live' ? '真实 LLM' : '本地兜底(未配置 LLM_API_KEY)'));
 
