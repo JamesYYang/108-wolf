@@ -327,3 +327,6 @@ body.in-game { overflow: hidden; }
 .rules-ul, .rules-ol { margin: 6px 0 10px; padding-left: 22px; }
 .rules-ul li, .rules-ol li { margin-bottom: 8px; }
 .rules-body strong { color: #f7d991; }
+
+.rules-body { min-height: 0; padding-bottom: 12px; }
+.rules-header, .rules-modal .modal-actions { flex-shrink: 0; }
