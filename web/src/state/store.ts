@@ -194,7 +194,8 @@ export function reduceServerMessage(state: ClientGameState, msg: ServerMessage, 
     case 'stream': {
       if (msg.kind === 'judge') {
         if (msg.done) {
-          const finalText = ((state.judgeLive && state.judgeLive.streamId === msg.streamId) ? state.judgeLive.text : '') + msg.text;
+          if (!state.judgeLive || state.judgeLive.streamId !== msg.streamId) return state;
+          const finalText = state.judgeLive.text + msg.text;
           const clean = finalText.trim();
           const base = clean || state.lastJudgeText;
           return {
@@ -210,6 +211,7 @@ export function reduceServerMessage(state: ClientGameState, msg: ServerMessage, 
       const kind: 'speech' | 'chat' = msg.kind === 'chat' ? 'chat' : 'speech';
       const idx = state.streams.findIndex(s => s.streamId === msg.streamId);
       if (idx === -1) {
+        if (msg.done) return state;
         return { ...state, streams: [...state.streams, { streamId: msg.streamId, kind, seat: msg.seat, text: msg.text, done: msg.done }] };
       }
       const next = state.streams.slice();

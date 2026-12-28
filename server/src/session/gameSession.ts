@@ -75,8 +75,8 @@ export class GameSession {
     this.callbacks = options.callbacks;
     this.rng = options.rng ?? createRng(Date.now());
     this.timers = options.timers ?? {};
-    this.streamDelayMs = options.streamDelayMs ?? 40;
-    this.turnDelayMs = options.turnDelayMs ?? 500;
+    this.streamDelayMs = options.streamDelayMs ?? 130;
+    this.turnDelayMs = options.turnDelayMs ?? 1800;
     this.judgeCooldownMs = options.judgeCooldownMs ?? 10000;
     this.referee = new RefereeAI(options.llm);
   }
@@ -478,13 +478,27 @@ export class GameSession {
   private async streamText(seat: number | null, kind: 'judge' | 'speech' | 'chat', text: string, gen: number): Promise<void> {
     const streamId = randomUUID();
     const chars = [...text];
-    for (let i = 0; i < chars.length; i += 5) {
-      if (this.disposed || gen !== this.roundId) break;
-      const piece = chars.slice(i, i + 5).join('');
-      this.callbacks.broadcast({ type: 'stream', streamId, kind, seat, text: piece, done: false });
-      if (this.streamDelayMs > 0) await sleep(this.streamDelayMs);
+    if (this.streamDelayMs <= 0) {
+      for (let i = 0; i < chars.length; i += 50) {
+        if (this.disposed || gen !== this.roundId) return;
+        const piece = chars.slice(i, i + 50).join('');
+        this.callbacks.broadcast({ type: 'stream', streamId, kind, seat, text: piece, done: false });
+      }
+    } else {
+      let i = 0;
+      while (i < chars.length) {
+        if (this.disposed || gen !== this.roundId) return;
+        const step = this.rng.next() < 0.5 ? 2 : 3;
+        const piece = chars.slice(i, i + step).join('');
+        i += step;
+        this.callbacks.broadcast({ type: 'stream', streamId, kind, seat, text: piece, done: false });
+        const delay = kind === 'judge'
+          ? Math.round(this.streamDelayMs * 0.6)
+          : Math.round(this.streamDelayMs * (0.85 + this.rng.next() * 0.35));
+        await sleep(delay);
+      }
     }
-    if (!this.disposed) {
+    if (!this.disposed && gen === this.roundId) {
       this.callbacks.broadcast({ type: 'stream', streamId, kind, seat, text: '', done: true });
     }
   }
@@ -531,7 +545,7 @@ export class GameSession {
         if (Object.prototype.hasOwnProperty.call(wv, s.seat)) continue;
         const key = gen + ':' + phase + ':' + s.seat + ':' + deadline;
         this.launchAi(key, async () => {
-          if (this.turnDelayMs > 0) await sleep(this.turnDelayMs);
+          if (this.turnDelayMs > 0) await sleep(this.turnDelayMs * (0.7 + this.rng.next() * 0.9));
           if (!this.isFresh(gen, phase, deadline, s.seat)) return;
           let targetSeat: number;
           let chat = '';
@@ -566,7 +580,7 @@ export class GameSession {
         if (!this.isAICtrl(seat)) continue;
         const key = gen + ':' + phase + ':' + seat + ':' + deadline;
         this.launchAi(key, async () => {
-          if (this.turnDelayMs > 0) await sleep(this.turnDelayMs);
+          if (this.turnDelayMs > 0) await sleep(this.turnDelayMs * (0.7 + this.rng.next() * 0.9));
           if (!this.isFresh(gen, phase, deadline, seat)) return;
           const view = eng.getViewFor(seat);
           if (phase === 'NIGHT_SEER') {
@@ -609,7 +623,7 @@ export class GameSession {
       if (speaker === null || !this.isAICtrl(speaker)) return;
       const key = gen + ':' + phase + ':' + speaker + ':' + deadline;
       this.launchAi(key, async () => {
-        if (this.turnDelayMs > 0) await sleep(this.turnDelayMs);
+        if (this.turnDelayMs > 0) await sleep(this.turnDelayMs * (0.7 + this.rng.next() * 0.9));
         if (!this.isFresh(gen, phase, deadline, speaker)) return;
         const label = phase === 'LAST_WORDS' ? '遗言' : phase === 'PK_SPEECH' ? 'PK 拉票发言' : '白天正式发言';
         let text = '';
@@ -638,7 +652,7 @@ export class GameSession {
         if (eng.getViewFor(s.seat).me.myVoteSubmitted) continue;
         const key = gen + ':' + phase + ':' + s.seat + ':' + deadline;
         this.launchAi(key, async () => {
-          if (this.turnDelayMs > 0) await sleep(this.turnDelayMs);
+          if (this.turnDelayMs > 0) await sleep(this.turnDelayMs * (0.7 + this.rng.next() * 0.9));
           if (!this.isFresh(gen, phase, deadline, s.seat)) return;
           const v = eng.getViewFor(s.seat);
           if (v.me.myVoteSubmitted) return;
