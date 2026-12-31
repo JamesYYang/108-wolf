@@ -126,6 +126,28 @@ describe('GameSession AI 参考发言 requestSpeechHint', () => {
     }
   });
 
+  it('首轮草稿完成后立即（<3s 冷却取消）再次同 tone=null 请求会再次调 LLM 并下发新 reqId 草稿', async () => {
+    let n = 0;
+    const t = await setupAtSpeakerTurn(() => {
+      n++;
+      return JSON.stringify({ speech: '第' + n + '条参考草稿' });
+    });
+    try {
+      t.session.requestSpeechHint(t.speakerPid, 'r-first', null);
+      await waitFor(() => t.inbox.get(t.speakerPid)!.some(m => m.type === 'speech_hint' && m.reqId === 'r-first'));
+      const t0 = Date.now();
+      t.session.requestSpeechHint(t.speakerPid, 'r-second', null);
+      await waitFor(() => t.inbox.get(t.speakerPid)!.some(m => m.type === 'speech_hint' && m.reqId === 'r-second'));
+      expect(Date.now() - t0).toBeLessThan(1000);
+      expect(t.llm.calls.filter(c => c.user.includes('AI_SPEECH_HINT'))).toHaveLength(2);
+      const hints = t.inbox.get(t.speakerPid)!.filter(m => m.type === 'speech_hint');
+      expect(hints).toHaveLength(2);
+      expect(hints[1]).toMatchObject({ type: 'speech_hint', reqId: 'r-second', text: '第2条参考草稿' });
+    } finally {
+      t.session.dispose();
+    }
+  });
+
   it('在途相同 tone 合并并采用最新 reqId，不重复调 LLM', async () => {
     let release!: (s: string) => void;
     const gate = new Promise<string>(res => { release = res; });

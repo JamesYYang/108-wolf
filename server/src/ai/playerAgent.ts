@@ -174,7 +174,8 @@ export class PlayerAgent {
     const schema = z.object({ speech: z.string().min(1).max(200) });
     const hero = getHeroById(this.heroId);
     const system = '你在帮一位狼人杀真人玩家起草第一人称发言参考草稿。你是座位 ' + this.seat + ' 号玩家（' + hero.name + '），只按要求输出 JSON，不要解释。';
-    const task = '现在帮真人玩家起草一段「' + occasionLabel + '」的参考发言草稿。要求：现代真人大白话、像手机打字一样自然，直接切入观点/站边/身份声明，不用称呼客套话、不说古文；长度控制在 60~150 字，说完正事立刻收尾；只根据公开信息与你的私有底牌记录来写，绝不编造不存在的验人结果；若底牌是狼人，绝不无故自爆或暴露狼队友座位号（悍跳只是跳神职衣服，不是自爆狼身份）。' +
+    const task = '现在帮真人玩家起草一段「' + occasionLabel + '」的参考发言草稿。要求：现代真人大白话、像手机打字一样自然，直接切入观点/站边/身份声明，不用称呼客套话、不说古文；长度控制在 60~150 字，说完正事立刻收尾；只根据公开信息与你的私有底牌记录来写，绝不编造不存在的验人结果；若底牌是狼人，绝不无故自爆或暴露狼队友座位号（悍跳只是跳神职衣服，不是自爆狼身份）。若底牌不是狼人，除非明确指定悍跳倾向，否则绝不默认跳预言家；' +
+      (occasionLabel === '遗言' ? '这是遗言，可适当交代身份、报出关键信息并给出明确指认。' : '') +
       speechHintToneInstruction(tone) + ' JSON 格式：{"speech":"..."}';
     const user = '任务类型: AI_SPEECH_HINT\n' + this.contextBlock(view) + '\n\n【本次任务】\n' + task;
     const { value } = await completeJson(this.llm, { system, user, maxTokens: 350, timeoutMs: 20000 }, schema, 2);

@@ -65,7 +65,6 @@ export class GameSession {
   private judgeChain: Promise<void> = Promise.resolve();
   private judgeCooldownMap = new Map<string, number>();
   private hintInFlight = new Map<string, { latestReqId: string }>();
-  private hintLastStartAt = new Map<string, number>();
   private fallbacks = 0;
   private baselineUsage = { promptTokens: 0, completionTokens: 0, calls: 0 };
   private gameOverHandled = false;
@@ -187,7 +186,7 @@ export class GameSession {
     this.gameOverHandled = false;
     this.lastGameOverSummary = null;
     this.judgeCooldownMap.clear();
-    this.hintInFlight.clear(); this.hintLastStartAt.clear();
+    this.hintInFlight.clear();
     this.judgeChain = Promise.resolve();
     this.freeTalkPlanKey = null;
     this.publicCursor = 0;
@@ -214,7 +213,7 @@ export class GameSession {
     this.engine = null;
     this.status = 'LOBBY';
     this.inFlight.clear();
-    this.hintInFlight.clear(); this.hintLastStartAt.clear();
+    this.hintInFlight.clear();
     this.agents.clear();
     this.publicCursor = 0;
     this.gameOverHandled = false;
@@ -301,10 +300,6 @@ export class GameSession {
       existing.latestReqId = reqId;
       return;
     }
-    const cooldownKey = seat + '|' + turnKey;
-    const now = Date.now();
-    if (now - (this.hintLastStartAt.get(cooldownKey) ?? -1e15) < 3000) return;
-    this.hintLastStartAt.set(cooldownKey, now);
     this.hintInFlight.set(inflightKey, { latestReqId: reqId });
 
     const gen = this.roundId;
@@ -339,7 +334,7 @@ export class GameSession {
     this.roundId++;
     this.clearAllTimers();
     this.inFlight.clear();
-    this.hintInFlight.clear(); this.hintLastStartAt.clear();
+    this.hintInFlight.clear();
   }
 
   private clearAllTimers(): void {

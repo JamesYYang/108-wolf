@@ -137,6 +137,24 @@ describe('PlayerAgent 参考发言草稿 speechHint', () => {
     expect(llm.calls[0].user).toContain('白天正式发言');
   });
 
+  it('prompt 约束非狼不默认跳预言家，且遗言场合追加遗言指引', async () => {
+    const g = new GameEngine({ boardSize: 9, humans: [], seed: 42, now: 0 });
+    const seat = advanceToDaySpeech(g);
+    const heroId = g.getState().seats.find(s => s.seat === seat)!.heroId;
+    const llm = new FakeLLMClient(() => JSON.stringify({ speech: '先听听后面的发言。' }));
+    const agent = new PlayerAgent(seat, heroId, llm);
+
+    await agent.speechHint(g.getViewFor(seat), '白天正式发言', null);
+    const dayPrompt = llm.calls[0].user;
+    expect(dayPrompt).toContain('若底牌不是狼人，除非明确指定悍跳倾向，否则绝不默认跳预言家；');
+    expect(dayPrompt).not.toContain('这是遗言，可适当交代身份、报出关键信息并给出明确指认。');
+
+    await agent.speechHint(g.getViewFor(seat), '遗言', null);
+    const lastWordsPrompt = llm.calls[1].user;
+    expect(lastWordsPrompt).toContain('若底牌不是狼人，除非明确指定悍跳倾向，否则绝不默认跳预言家；');
+    expect(lastWordsPrompt).toContain('这是遗言，可适当交代身份、报出关键信息并给出明确指认。');
+  });
+
   it('各 tone 指令映射正确，null 走局势自由发挥', () => {
     expect(speechHintToneInstruction('hantiao')).toContain('悍跳');
     expect(speechHintToneInstruction('biaoshui')).toContain('表水');

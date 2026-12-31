@@ -85,9 +85,9 @@ async speechHint(view: PlayerView, occasionLabel: string, tone: SpeechHintTone |
    - `phase` 属于 `DAY_SPEECH | PK_SPEECH | LAST_WORDS`。
    - `eng.getViewFor(seat)` 满足 `view.currentSpeakerSeat === seat`，且 `!this.isAICtrl(seat)`（不是 AI 托管座位）。
 2. **限流与并发去重**
-   - 统一定义 `turnKey = phase + ':' + day + ':' + deadlineTs + ':' + currentSpeakerSeat`（前后端一致）。每座位维护一张在途请求表，key 为 `${turnKey}|${tone ?? 'auto'}`，value 为 `{ latestReqId: string }`（或最后完成时间 `lastHintReqAt` 用于冷却）。
+   - 统一定义 `turnKey = phase + ':' + day + ':' + deadlineTs + ':' + currentSpeakerSeat`（前后端一致）。每座位维护一张在途请求表，key 为 `${turnKey}|${tone ?? 'auto'}`，value 为 `{ latestReqId: string }`。
    - **在途去重（最新 reqId 胜出）**：若 `${turnKey}|${tone ?? 'auto'}` 已有在途请求，不新调 LLM，只把该条目的 `latestReqId` 更新为本次请求的 `reqId`；原在途请求完成后以 `latestReqId` 发送结果。这样断线重连/组件重挂载重发请求不会重复消耗 LLM，且前端能用自己的最新 reqId 收到结果。
-   - **手动触发冷却**：每座位记录 `lastHintReqAt: number`（按 turnKey 记录，新 turnKey 无冷却）。同一 turnKey 内，距上一次**新发起**（非在途合并）的 LLM 请求不足 3000ms 时，忽略新的不同 tone / 换一条请求（前端按钮在 loading 期间禁用，已挡住大部分连点）。
+   - **防连点与不做静默冷却**：不做按 turnKey 的 3000ms 硬冷却（静默丢弃会让前端 loading 空转超时）。防连点由「同 turnKey 同 tone 在途合并去重 + 前端 loading 期间禁用换一条/倾向按钮」保证，已完成请求后的新请求立即正常调 LLM 生成。
 3. **异步生成与过期丢弃**
    - 快照当前 `turnKey`、`gen`（代次计数，断局/重开自增的现有机制）与 `deadline`。
    - 构造临时 `PlayerAgent` 调 `speechHint(viewSnapshot, label, tone)`；`catch` 时用现有 `fallbackSpeech(viewSnapshot, this.rng)` 兜底，`fallbackSpeech` 结果同样截断到 150 字以内。
