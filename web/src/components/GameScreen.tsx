@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type CSSProperties, type UIEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { getHeroById, computeSpeechHintTurnKey, isHumanSpeechHintTurn, shouldAcceptHintTab } from '@wolf/shared';
-import type { PlayerAction, PlayerView, SpeechHintTone } from '@wolf/shared';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type UIEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { getHeroById, computeSpeechHintTurnKey, deriveSpeechHintDisplay, isHumanSpeechHintTurn, shouldAcceptHintTab } from '@wolf/shared';
+import type { LatchedSpeechHint, PlayerAction, PlayerView, SpeechHintTone } from '@wolf/shared';
 import type { ClientGameState } from '../state/store';
 import { ROLE_LABELS, PHASE_LABELS, roleHint, phaseHint, heroLabel } from '../labels';
 import { HeroAvatar } from './HeroAvatar';
@@ -48,6 +48,8 @@ export function GameScreen({ state, onAction, onChat, onAskJudge, onRequestSpeec
   const [selectedSeat, setSelectedSeat] = useState<number | null>(null);
   const [speechText, setSpeechText] = useState('');
   const [hintReq, setHintReq] = useState<{ reqId: string; turnKey: string; timedOut: boolean } | null>(null);
+  const [latchedHint, setLatchedHint] = useState<LatchedSpeechHint | null>(null);
+  const [ghostFullHeight, setGhostFullHeight] = useState<number | null>(null);
   const autoHintTurnRef = useRef<string | null>(null);
   const ghostRef = useRef<HTMLDivElement | null>(null);
   const [chatText, setChatText] = useState('');
@@ -70,36 +72,51 @@ export function GameScreen({ state, onAction, onChat, onAskJudge, onRequestSpeec
 
   const hintTurnActive = isHumanSpeechHintTurn(view ?? null);
   const hintTurnKey = view ? computeSpeechHintTurnKey(view) : '';
-  const activeHintText =
-    hintTurnActive &&
-    hintReq &&
-    hintReq.turnKey === hintTurnKey &&
-    state.speechHint &&
-    state.speechHint.turnKey === hintTurnKey &&
-    state.speechHint.reqId === hintReq.reqId
-      ? state.speechHint.text
-      : '';
-  const hintLoading = Boolean(hintReq && hintReq.turnKey === hintTurnKey && !hintReq.timedOut && !activeHintText);
+  const { displayText: activeHintText, loading: hintLoading } = deriveSpeechHintDisplay({
+    turnActive: hintTurnActive,
+    turnKey: hintTurnKey,
+    hintReq,
+    stateHint: state.speechHint,
+    latchedHint,
+  });
 
-  // 轮到本人发言时自动请求一次参考草稿
+  // 仅把当前最新 reqId 的草稿 latch 住，换一条期间保留旧草稿且防迟到旧响应覆盖
   useEffect(() => {
+    if (!hintTurnActive || !hintTurnKey || !state.speechHint) return;
+    if (state.speechHint.turnKey !== hintTurnKey) return;
+    if (!hintReq || state.speechHint.reqId !== hintReq.reqId) return;
+    setLatchedHint({ reqId: state.speechHint.reqId, turnKey: state.speechHint.turnKey, text: state.speechHint.text });
+  }, [hintTurnActive, hintTurnKey, hintReq, state.speechHint]);
+
+  // 轮到本人发言时自动请求一次参考草稿（断线时重置标记，重连后补发一次）
+  useEffect(() => {
+    if (!state.connected) { autoHintTurnRef.current = null; return; }
     if (!hintTurnActive || !hintTurnKey) return;
     if (autoHintTurnRef.current === hintTurnKey) return;
     autoHintTurnRef.current = hintTurnKey;
     const reqId = makeHintReqId();
     setHintReq({ reqId, turnKey: hintTurnKey, timedOut: false });
     onRequestSpeechHint(reqId, null);
-  }, [hintTurnActive, hintTurnKey, onRequestSpeechHint]);
+  }, [state.connected, hintTurnActive, hintTurnKey, onRequestSpeechHint]);
 
-  // 15 秒无响应结束 loading（超时后可手动换一条重试）
+  // 15 秒无响应结束 loading（超时后可手动换一条重试）；当前请求已出草稿则取消计时
   useEffect(() => {
-    if (!hintReq || hintReq.timedOut) return;
+    if (!hintReq || hintReq.timedOut || !hintLoading) return;
     const reqId = hintReq.reqId;
     const timer = setTimeout(() => {
       setHintReq(cur => (cur && cur.reqId === reqId ? { ...cur, timedOut: true } : cur));
     }, 15000);
     return () => clearTimeout(timer);
-  }, [hintReq]);
+  }, [hintReq, hintLoading]);
+
+  // 展示真实参考草稿时让 textarea 高度撑满 ghost 全文，避免长草稿被截断
+  useLayoutEffect(() => {
+    if (!speechText && activeHintText && ghostRef.current) {
+      setGhostFullHeight(Math.max(64, ghostRef.current.scrollHeight));
+    } else {
+      setGhostFullHeight(null);
+    }
+  }, [activeHintText, speechText, hintTurnKey]);
 
   function makeHintReqId(): string {
     return 'h_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
@@ -460,6 +477,7 @@ export function GameScreen({ state, onAction, onChat, onAskJudge, onRequestSpeec
                       )}
                       <textarea
                         className="textarea-input"
+                        style={ghostFullHeight ? { height: ghostFullHeight + 'px', minHeight: ghostFullHeight + 'px' } : undefined}
                         maxLength={500}
                         placeholder={
                           (!speechText && (activeHintText || hintLoading)) ? '' :
@@ -476,8 +494,8 @@ export function GameScreen({ state, onAction, onChat, onAskJudge, onRequestSpeec
                     </div>
                     {(activeHintText || hintReq?.turnKey === hintTurnKey) && (
                       <div className="speech-hint-bar">
-                        {hintLoading && <span className="seat-sub">AI 参考起草中…</span>}
-                        {!hintLoading && activeHintText && !speechText && <span className="seat-sub">按 Tab 填入参考</span>}
+                        {hintLoading && (activeHintText ? <span className="seat-sub">正在换一条…</span> : <span className="seat-sub">AI 参考起草中…</span>)}
+                        {activeHintText && !speechText && !hintLoading && <span className="seat-sub">按 Tab 填入参考</span>}
                         {!hintLoading && activeHintText && speechText && (
                           <button type="button" className="btn btn-sm" onClick={() => setSpeechText(activeHintText)}>用 AI 参考替换输入框</button>
                         )}
