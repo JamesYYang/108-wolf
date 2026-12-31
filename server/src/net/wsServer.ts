@@ -394,6 +394,9 @@ export class WsServer {
       case 'ask_judge':
         session.askJudge(pid, msg.question);
         break;
+      case 'request_speech_hint':
+        session.requestSpeechHint(pid, msg.reqId, msg.tone);
+        break;
     }
   }
 

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { HEROES, getHeroById } from '@wolf/shared';
+import { HEROES, getHeroById, computeSpeechHintTurnKey, isSpeechHintPhase } from '@wolf/shared';
 import type {
-  PlayerAction, PublicEvent, ServerMessage, TimerConfig, RoomStatus, LobbyMemberView, GameOverSummaryData, DiaryEntry,
+  PlayerAction, PublicEvent, ServerMessage, TimerConfig, RoomStatus, LobbyMemberView, GameOverSummaryData, DiaryEntry, SpeechHintTone,
 } from '@wolf/shared';
 import { GameEngine } from '../engine/GameEngine';
 import { createRng } from '../engine/random';
@@ -64,6 +64,8 @@ export class GameSession {
   private freeTalkPlanKey: string | null = null;
   private judgeChain: Promise<void> = Promise.resolve();
   private judgeCooldownMap = new Map<string, number>();
+  private hintInFlight = new Map<string, { latestReqId: string }>();
+  private hintLastStartAt = new Map<string, number>();
   private fallbacks = 0;
   private baselineUsage = { promptTokens: 0, completionTokens: 0, calls: 0 };
   private gameOverHandled = false;
@@ -185,6 +187,7 @@ export class GameSession {
     this.gameOverHandled = false;
     this.lastGameOverSummary = null;
     this.judgeCooldownMap.clear();
+    this.hintInFlight.clear(); this.hintLastStartAt.clear();
     this.judgeChain = Promise.resolve();
     this.freeTalkPlanKey = null;
     this.publicCursor = 0;
@@ -211,6 +214,7 @@ export class GameSession {
     this.engine = null;
     this.status = 'LOBBY';
     this.inFlight.clear();
+    this.hintInFlight.clear(); this.hintLastStartAt.clear();
     this.agents.clear();
     this.publicCursor = 0;
     this.gameOverHandled = false;
@@ -283,11 +287,59 @@ export class GameSession {
     })();
   }
 
+  requestSpeechHint(playerId: string, reqId: string, tone: SpeechHintTone | null): void {
+    if (this.disposed || !this.engine || this.status !== 'PLAYING') return;
+    const seat = this.getSeatForPlayer(playerId);
+    if (seat === null) return;
+    const view = this.engine.getViewFor(seat);
+    if (!isSpeechHintPhase(view.phase) || view.currentSpeakerSeat !== seat || this.isAICtrl(seat)) return;
+
+    const turnKey = computeSpeechHintTurnKey(view);
+    const inflightKey = seat + '|' + turnKey + '|' + (tone ?? 'auto');
+    const existing = this.hintInFlight.get(inflightKey);
+    if (existing) {
+      existing.latestReqId = reqId;
+      return;
+    }
+    const cooldownKey = seat + '|' + turnKey;
+    const now = Date.now();
+    if (now - (this.hintLastStartAt.get(cooldownKey) ?? -1e15) < 3000) return;
+    this.hintLastStartAt.set(cooldownKey, now);
+    this.hintInFlight.set(inflightKey, { latestReqId: reqId });
+
+    const gen = this.roundId;
+    const label = view.phase === 'LAST_WORDS' ? '遗言' : view.phase === 'PK_SPEECH' ? 'PK 拉票发言' : '白天正式发言';
+    const heroId = this.engine.getState().seats.find(s => s.seat === seat)?.heroId ?? 1;
+    void (async () => {
+      try {
+        let text = '';
+        try {
+          const agent = new PlayerAgent(seat, heroId, this.llm);
+          text = await agent.speechHint(view, label, tone);
+        } catch {
+          text = fallbackSpeech(view, this.rng).trim().slice(0, 150);
+        }
+        if (this.disposed || !this.engine || gen !== this.roundId) return;
+        if (this.getSeatForPlayer(playerId) !== seat) return;
+        const cur = this.engine.getViewFor(seat);
+        if (!isSpeechHintPhase(cur.phase) || computeSpeechHintTurnKey(cur) !== turnKey) return;
+        if (cur.currentSpeakerSeat !== seat || this.isAICtrl(seat)) return;
+        const finalText = text.trim().slice(0, 150);
+        if (!finalText) return;
+        const entry = this.hintInFlight.get(inflightKey);
+        this.callbacks.sendToPlayer(playerId, { type: 'speech_hint', reqId: entry?.latestReqId ?? reqId, text: finalText });
+      } finally {
+        this.hintInFlight.delete(inflightKey);
+      }
+    })();
+  }
+
   dispose(): void {
     this.disposed = true;
     this.roundId++;
     this.clearAllTimers();
     this.inFlight.clear();
+    this.hintInFlight.clear(); this.hintLastStartAt.clear();
   }
 
   private clearAllTimers(): void {

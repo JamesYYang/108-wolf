@@ -105,6 +105,69 @@ describe('WsServer 真实 WebSocket 联机集成测试', () => {
       await server.close();
     }
   }, 20000);
+
+  it('request_speech_hint 经 WebSocket 路由只回给请求者本人', async () => {
+    const llm = new FakeLLMClient(req => {
+      if (!req.json) return '法官提示';
+      if (req.user.includes('AI_SPEECH_HINT')) return JSON.stringify({ speech: '这条走 ws 回来啦' });
+      if (req.user.includes('AI_SPEECH')) return JSON.stringify({ speech: 'AI 先过一轮', innerThought: 'x' });
+      if (req.user.includes('AI_WOLF_NIGHT')) return JSON.stringify({ chat: '刀吧', targetSeat: 2, innerThought: 'x' });
+      if (req.user.includes('AI_WITCH_NIGHT')) return JSON.stringify({ useAntidote: false, poisonTarget: null, innerThought: 'x' });
+      if (req.user.includes('AI_HUNTER_SHOOT')) return JSON.stringify({ targetSeat: null, innerThought: 'x' });
+      if (req.user.includes('AI_SEER_NIGHT')) return JSON.stringify({ targetSeat: 2, innerThought: 'x' });
+      return '{}';
+    });
+    const server = new WsServer({ port: 0, llm, timers: { nightMs: 60000, speechMs: 60000, voteMs: 60000, freeTalkMs: 60000 }, turnDelayMs: 0, streamDelayMs: 0 });
+    const port = await server.start();
+    const c1 = connectClient(port);
+    let stopped = false;
+    let drive: ReturnType<typeof setInterval> | undefined;
+    try {
+      await c1.ready;
+      // 每收到自己的 view 自动推进夜间/投票，轮到本人正式发言则停住
+      drive = setInterval(() => {
+        if (stopped) return;
+        const vs = c1.messages.filter(m => m.type === 'view') as Extract<ServerMessage, { type: 'view' }>[];
+        const v = vs[vs.length - 1]?.view;
+        if (!v) return;
+        const others = v.seats.filter(s => s.alive && s.seat !== v.seatId).map(s => s.seat);
+        if (v.phase === 'NIGHT_WOLF' && v.me.role === 'wolf' && v.me.alive && !Object.prototype.hasOwnProperty.call(v.me.wolfVotes || {}, v.seatId)) {
+          const pool = others.filter(x => !(v.me.wolfMates || []).includes(x));
+          if (pool.length) c1.send({ type: 'action', action: { type: 'wolf_kill', targetSeat: pool[0] } });
+        } else if (v.phase === 'NIGHT_SEER' && v.me.role === 'seer' && v.me.alive) {
+          c1.send({ type: 'action', action: { type: 'seer_check', targetSeat: others[0] } });
+        } else if (v.phase === 'NIGHT_WITCH' && v.me.role === 'witch' && v.me.alive) {
+          c1.send({ type: 'action', action: { type: 'witch_action', useAntidote: false, poisonTarget: null } });
+        } else if (v.phase === 'HUNTER_SHOOT' && v.me.canShoot) {
+          c1.send({ type: 'action', action: { type: 'hunter_shoot', targetSeat: null } });
+        } else if (v.phase === 'VOTING' && v.me.alive && !v.me.myVoteSubmitted && (!v.pkCandidates.length || !v.pkCandidates.includes(v.seatId))) {
+          c1.send({ type: 'action', action: { type: 'vote', targetSeat: null } });
+        }
+      }, 80);
+
+      c1.send({ type: 'create_room', boardSize: 6 });
+      await viWait(() => c1.messages.some(m => m.type === 'joined'));
+      c1.send({ type: 'start_game' });
+      await viWait(() => {
+        const vs = c1.messages.filter(m => m.type === 'view') as Extract<ServerMessage, { type: 'view' }>[];
+        const v = vs[vs.length - 1]?.view;
+        return Boolean(v && (v.phase === 'DAY_SPEECH' || v.phase === 'PK_SPEECH' || v.phase === 'LAST_WORDS') && v.currentSpeakerSeat === v.seatId);
+      }, 15000);
+      stopped = true;
+      clearInterval(drive);
+      await new Promise(r => setTimeout(r, 100));
+
+      c1.send({ type: 'request_speech_hint', reqId: 'ws-r1', tone: null });
+      await viWait(() => c1.messages.some(m => m.type === 'speech_hint' && m.reqId === 'ws-r1'), 10000);
+      const hint = c1.messages.find(m => m.type === 'speech_hint') as Extract<ServerMessage, { type: 'speech_hint' }>;
+      expect(hint.text).toBe('这条走 ws 回来啦');
+    } finally {
+      stopped = true;
+      if (drive) clearInterval(drive);
+      c1.ws.close();
+      await server.close();
+    }
+  }, 30000);
 });
 
 async function viWait(cond: () => boolean, timeoutMs = 5000): Promise<void> {
