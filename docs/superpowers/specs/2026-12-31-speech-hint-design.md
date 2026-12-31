@@ -119,7 +119,7 @@ async speechHint(view: PlayerView, occasionLabel: string, tone: SpeechHintTone |
   - 当 `speechText === ''` 且没有草稿但正在 loading 时，ghost 层位置显示「AI 参考起草中…」；若用户已开始打字（`speechText !== ''`），不在输入框内显示任何 ghost，改在下方操作条显示「AI 参考已就绪 / 起草中」。
 - 下方操作条（位于参考输入区内部，仅轮到本人发言时渲染）：
   - loading 时：显示「AI 参考起草中…」，「换一条」与倾向按钮禁用。前端设置 15 秒超时定时器，超时仍未收到匹配 reqId 的响应则本地结束 loading（不报错弹窗），允许手动点「换一条」重试。
-  - 有草稿且 `speechText === ''` 时：显示提示「按 Tab 填入」，以及「换一条」按钮和倾向按钮（狼人 `view.me.role === 'werewolf'`——实现时核对 `Role` 类型中狼人的确切枚举字面量，若是 `'wolf'` 则以 `shared/src/types.ts` 为准：「悍跳」`hantiao`、「表水」`biaoshui`；非狼：「强硬找狼」`strong`、「低调观察」`lowkey`）。
+  - 有草稿且 `speechText === ''` 时：显示提示「按 Tab 填入」，以及「换一条」按钮和倾向按钮（狼人 `view.me.role === 'wolf'`：「悍跳」`hantiao`、「表水」`biaoshui`；非狼：「强硬找狼」`strong`、「低调观察」`lowkey`）。
   - 有草稿但 `speechText !== ''`（用户已自己开写）：只显示一个小按钮「替换为 AI 参考」（点击后 `setSpeechText(hint.text)`，不自动发送）与「换一条」，此时 Tab 不填入。
 - **Tab 键规则（textarea 的 `onKeyDown`）**：抽纯函数 `shouldAcceptHintTab(args: { key: string; shiftKey: boolean; isComposing: boolean; keyCode?: number; speechText: string; hasHint: boolean }): boolean`：
   1. `key !== 'Tab' || shiftKey` → false。
