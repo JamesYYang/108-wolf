@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { getHeroById } from '@wolf/shared';
-import type { PlayerView, PublicEvent, PublicSeat, DiaryEntry } from '@wolf/shared';
+import type { PlayerView, PublicEvent, PublicSeat, DiaryEntry, SpeechHintTone } from '@wolf/shared';
 import type { LLMClient } from './llmGateway';
 import { completeJson } from './llmGateway';
 import { personaPrompt } from './personas';
@@ -33,6 +33,16 @@ export function pickSpeechLengthTier(rand: () => number): { key: 'short' | 'medi
   if (r < 0.32) return { key: 'short', min: 15, max: 42, label: '简短一句话表态（十几到四十字，说完就停）' };
   if (r < 0.76) return { key: 'medium', min: 42, max: 85, label: '中等长度两三句话（四五十到八十字）' };
   return { key: 'long', min: 85, max: 135, label: '稍详细一些的分析（八十五到一百三十字，把理由讲清楚，但别啰嗦）' };
+}
+
+export function speechHintToneInstruction(tone: SpeechHintTone | null): string {
+  switch (tone) {
+    case 'hantiao': return '本次倾向【悍跳】：优先尝试跳预言家或穿神职衣服带队；若你的底牌是好人，谨慎包装但不要编造不存在的验人结果。';
+    case 'biaoshui': return '本次倾向【表水藏身份】：低调解释自己的行为、打好关系，不主动跳身份，不强行带队。';
+    case 'strong': return '本次倾向【强硬找狼】：明确给出怀疑对象与逻辑质疑，表明站边态度。';
+    case 'lowkey': return '本次倾向【低调观察】：简短表态、不轻易站死边、少得罪人。';
+    case null: return '本次不指定倾向：根据当前局势与你的底牌，自由选择最自然的一种策略。';
+  }
 }
 
 export class PlayerAgent {
@@ -158,6 +168,19 @@ export class PlayerAgent {
     if (!text) throw new Error('空白发言');
     this.pushThought(view, 'speech', v.innerThought);
     return { text, innerThought: v.innerThought };
+  }
+
+  async speechHint(view: PlayerView, occasionLabel: string, tone: SpeechHintTone | null): Promise<string> {
+    const schema = z.object({ speech: z.string().min(1).max(200) });
+    const hero = getHeroById(this.heroId);
+    const system = '你在帮一位狼人杀真人玩家起草第一人称发言参考草稿。你是座位 ' + this.seat + ' 号玩家（' + hero.name + '），只按要求输出 JSON，不要解释。';
+    const task = '现在帮真人玩家起草一段「' + occasionLabel + '」的参考发言草稿。要求：现代真人大白话、像手机打字一样自然，直接切入观点/站边/身份声明，不用称呼客套话、不说古文；长度控制在 60~150 字，说完正事立刻收尾；只根据公开信息与你的私有底牌记录来写，绝不编造不存在的验人结果；若底牌是狼人，绝不无故自爆或暴露狼队友座位号（悍跳只是跳神职衣服，不是自爆狼身份）。' +
+      speechHintToneInstruction(tone) + ' JSON 格式：{"speech":"..."}';
+    const user = '任务类型: AI_SPEECH_HINT\n' + this.contextBlock(view) + '\n\n【本次任务】\n' + task;
+    const { value } = await completeJson(this.llm, { system, user, maxTokens: 350, timeoutMs: 20000 }, schema, 2);
+    const text = value.speech.trim().slice(0, 150);
+    if (!text) throw new Error('空白参考发言');
+    return text;
   }
 
   async vote(view: PlayerView): Promise<{ targetSeat: number | null; innerThought: string }> {

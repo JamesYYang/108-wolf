@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { GameEngine } from '../src/engine/GameEngine';
 import { FakeLLMClient } from '../src/ai/fakeLLM';
-import { PlayerAgent, formatRecentEvents, pickSpeechLengthTier } from '../src/ai/playerAgent';
+import { PlayerAgent, formatRecentEvents, pickSpeechLengthTier, speechHintToneInstruction } from '../src/ai/playerAgent';
 
 function pushWolvesToSeer(g: GameEngine): void {
   for (const w of g.getState().seats.filter(s => s.role === 'wolf')) {
@@ -100,5 +100,57 @@ describe('PlayerAgent 人设 AI 玩家', () => {
     const boom = new FakeLLMClient(() => { throw new Error('network down'); });
     const a2 = new PlayerAgent(seat.seat, seat.heroId, boom);
     await expect(a2.compressMemory(g.getViewFor(seat.seat))).resolves.toBeUndefined();
+  });
+});
+
+describe('PlayerAgent 参考发言草稿 speechHint', () => {
+  function advanceToDaySpeech(g: GameEngine) {
+    for (const w of g.getState().seats.filter(s => s.role === 'wolf')) {
+      const target = g.getState().seats.find(x => x.role === 'villager')!;
+      g.submitAction(w.seat, { type: 'wolf_kill', targetSeat: target.seat });
+    }
+    const seer = g.getState().seats.find(s => s.role === 'seer')!;
+    g.submitAction(seer.seat, { type: 'seer_check', targetSeat: g.getState().seats.find(s => s.role === 'wolf')!.seat });
+    if (g.getPhase() === 'NIGHT_WITCH') {
+      const witch = g.getState().seats.find(s => s.role === 'witch')!;
+      g.submitAction(witch.seat, { type: 'witch_action', useAntidote: false, poisonTarget: null });
+    }
+    return g.getViewFor(1).currentSpeakerSeat!;
+  }
+
+  it('使用中立场 system、输出≤150字文本且不写 diary / memoryNotes', async () => {
+    const g = new GameEngine({ boardSize: 9, humans: [], seed: 42, now: 0 });
+    const seat = advanceToDaySpeech(g);
+    const heroId = g.getState().seats.find(s => s.seat === seat)!.heroId;
+    const longText = '我'.repeat(180);
+    const llm = new FakeLLMClient(() => JSON.stringify({ speech: longText }));
+    const agent = new PlayerAgent(seat, heroId, llm);
+    const text = await agent.speechHint(g.getViewFor(seat), '白天正式发言', 'strong');
+
+    expect(text).toHaveLength(150);
+    expect(agent.getDiary()).toHaveLength(0);
+    expect(llm.calls).toHaveLength(1);
+    expect(llm.calls[0].system).not.toContain('【说话口吻】');
+    expect(llm.calls[0].system).toContain('你是座位 ' + seat + ' 号玩家');
+    expect(llm.calls[0].user).toContain('任务类型: AI_SPEECH_HINT');
+    expect(llm.calls[0].user).toContain('强硬找狼');
+    expect(llm.calls[0].user).toContain('白天正式发言');
+  });
+
+  it('各 tone 指令映射正确，null 走局势自由发挥', () => {
+    expect(speechHintToneInstruction('hantiao')).toContain('悍跳');
+    expect(speechHintToneInstruction('biaoshui')).toContain('表水');
+    expect(speechHintToneInstruction('strong')).toContain('强硬找狼');
+    expect(speechHintToneInstruction('lowkey')).toContain('低调观察');
+    expect(speechHintToneInstruction(null)).toContain('不指定倾向');
+  });
+
+  it('LLM 持续返回空白或坏 JSON 时抛错（供上层 fallback）', async () => {
+    const g = new GameEngine({ boardSize: 9, humans: [], seed: 42, now: 0 });
+    const seat = advanceToDaySpeech(g);
+    const heroId = g.getState().seats.find(s => s.seat === seat)!.heroId;
+    const llm = new FakeLLMClient(() => JSON.stringify({ speech: '   ' }));
+    const agent = new PlayerAgent(seat, heroId, llm);
+    await expect(agent.speechHint(g.getViewFor(seat), '白天正式发言', null)).rejects.toThrow();
   });
 });
