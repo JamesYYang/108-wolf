@@ -1,3 +1,4 @@
+import { computeSpeechHintTurnKey, isHumanSpeechHintTurn } from '@wolf/shared';
 import type { PlayerView, RoomStatus, LobbyMemberView, GameOverSummaryData, ServerMessage, PublicEvent } from '@wolf/shared';
 
 export type FeedItem =
@@ -31,6 +32,7 @@ export interface ClientGameState {
   streams: ActiveSpeechStream[];
   judgeLive: { streamId: string; text: string } | null;
   lastJudgeText: string;
+  speechHint: { reqId: string; turnKey: string; text: string } | null;
   gameOver: GameOverSummaryData | null;
   errorBanner: string | null;
   syncedEventCount: number;
@@ -52,6 +54,7 @@ export const initialClientState: ClientGameState = {
   streams: [],
   judgeLive: null,
   lastJudgeText: '',
+  speechHint: null,
   gameOver: null,
   errorBanner: null,
   syncedEventCount: 0,
@@ -145,6 +148,7 @@ export function reduceServerMessage(state: ClientGameState, msg: ServerMessage, 
         deadFullView: msg.deadFullView,
         members: msg.members,
         view: backToLobby ? null : state.view,
+        speechHint: backToLobby ? null : state.speechHint,
         feed: backToLobby ? [] : state.feed,
         streams: backToLobby ? [] : state.streams,
         judgeLive: backToLobby ? null : state.judgeLive,
@@ -168,9 +172,11 @@ export function reduceServerMessage(state: ClientGameState, msg: ServerMessage, 
         s.seat === speaker &&
         !(s.seat !== null && missedSpeechSeats.has(s.seat))
       );
+      const speechHint = state.speechHint && state.speechHint.turnKey === computeSpeechHintTurnKey(msg.view) && isHumanSpeechHintTurn(msg.view) ? state.speechHint : null;
       return {
         ...state,
         view: msg.view,
+        speechHint,
         status: msg.view.phase === 'GAME_OVER' ? 'GAME_OVER' : 'PLAYING',
         feed: pushFeed(state.feed, missedItems),
         streams,
@@ -218,6 +224,14 @@ export function reduceServerMessage(state: ClientGameState, msg: ServerMessage, 
       const old = next[idx];
       next[idx] = { ...old, text: msg.done ? old.text : old.text + msg.text, done: msg.done };
       return { ...state, streams: next };
+    }
+    case 'speech_hint': {
+      if (!state.view || !isHumanSpeechHintTurn(state.view)) return state;
+      if (!msg.text.trim()) return state;
+      return {
+        ...state,
+        speechHint: { reqId: msg.reqId, turnKey: computeSpeechHintTurnKey(state.view), text: msg.text },
+      };
     }
     case 'game_over': {
       const data: GameOverSummaryData = {

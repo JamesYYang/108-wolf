@@ -210,3 +210,32 @@ it('断线恢复：events 推进 syncedEventCount，view 按 publicEvents 追补
   });
 });
 
+describe('speechHint reducer 处理', () => {
+  it('在本人发言回合收到 speech_hint 时写入并附带当前 turnKey', () => {
+    let s: ClientGameState = { ...initialClientState, view: fakeView(3) };
+    s = reduceServerMessage(s, { type: 'speech_hint', reqId: 'r1', text: '参考内容' });
+    expect(s.speechHint).toEqual({ reqId: 'r1', turnKey: 'DAY_SPEECH:1:1000:3', text: '参考内容' });
+  });
+
+  it('非本人发言回合收到 speech_hint 时忽略', () => {
+    let s: ClientGameState = { ...initialClientState, view: fakeView(3) };
+    s = reduceServerMessage(s, { type: 'view', view: { ...fakeView(3), currentSpeakerSeat: 4 } });
+    s = reduceServerMessage(s, { type: 'speech_hint', reqId: 'r1', text: '迟到内容' });
+    expect(s.speechHint).toBeNull();
+  });
+
+  it('view 回合变化（发言人/阶段/deadline 改变）时清空旧 speechHint', () => {
+    let s: ClientGameState = { ...initialClientState, view: fakeView(3) };
+    s = reduceServerMessage(s, { type: 'speech_hint', reqId: 'r1', text: '参考内容' });
+    s = reduceServerMessage(s, { type: 'view', view: { ...fakeView(3), currentSpeakerSeat: 4 } });
+    expect(s.speechHint).toBeNull();
+  });
+
+  it('view 同回合普通事件更新不清空 speechHint', () => {
+    let s: ClientGameState = { ...initialClientState, view: fakeView(3) };
+    s = reduceServerMessage(s, { type: 'speech_hint', reqId: 'r1', text: '参考内容' });
+    s = reduceServerMessage(s, { type: 'view', view: { ...fakeView(3) } });
+    expect(s.speechHint?.text).toBe('参考内容');
+  });
+});
+
