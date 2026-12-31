@@ -10,6 +10,9 @@ export interface LobbyMemberView {
   name: string;
 }
 
+export type SpeechHintTone = 'hantiao' | 'biaoshui' | 'strong' | 'lowkey';
+export const speechHintToneSchema = z.enum(['hantiao', 'biaoshui', 'strong', 'lowkey']);
+
 export type ClientMessage =
   | { type: 'create_room'; boardSize: 6 | 9 }
   | { type: 'join_room'; roomCode: string }
@@ -19,7 +22,8 @@ export type ClientMessage =
   | { type: 'restart_to_lobby' }
   | { type: 'action'; action: PlayerAction }
   | { type: 'chat'; text: string }
-  | { type: 'ask_judge'; question: string };
+  | { type: 'ask_judge'; question: string }
+  | { type: 'request_speech_hint'; reqId: string; tone: SpeechHintTone | null };
 
 export interface StreamPayload {
   streamId: string;
@@ -58,7 +62,8 @@ export type ServerMessage =
   | { type: 'events'; events: PublicEvent[] }
   | ({ type: 'stream' } & StreamPayload)
   | ({ type: 'game_over' } & GameOverSummaryData)
-  | { type: 'error'; message: string };
+  | { type: 'error'; message: string }
+  | { type: 'speech_hint'; reqId: string; text: string };
 
 const playerActionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('wolf_chat'), text: z.string().min(1).max(200) }),
@@ -85,4 +90,5 @@ export const clientMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('action'), action: playerActionSchema }),
   z.object({ type: z.literal('chat'), text: z.string().min(1).max(300) }),
   z.object({ type: z.literal('ask_judge'), question: z.string().min(1).max(200) }),
+  z.object({ type: z.literal('request_speech_hint'), reqId: z.string().min(1).max(64), tone: speechHintToneSchema.nullable() }),
 ]);

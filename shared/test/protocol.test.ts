@@ -26,3 +26,17 @@ describe('联机协议客户端消息校验', () => {
     expect(clientMessageSchema.safeParse({ type: 'action', action: { type: 'wolf_kill', targetSeat: -1 } }).success).toBe(false);
   });
 });
+
+describe('AI 参考发言协议校验', () => {
+  it('接受合法的 request_speech_hint（含四种 tone 与 null）', () => {
+    for (const tone of [null, 'hantiao', 'biaoshui', 'strong', 'lowkey'] as const) {
+      expect(clientMessageSchema.safeParse({ type: 'request_speech_hint', reqId: 'r-1', tone }).success).toBe(true);
+    }
+  });
+
+  it('拒绝非法 tone、空 reqId 与超长 reqId', () => {
+    expect(clientMessageSchema.safeParse({ type: 'request_speech_hint', reqId: 'r-1', tone: 'yolo' }).success).toBe(false);
+    expect(clientMessageSchema.safeParse({ type: 'request_speech_hint', reqId: '', tone: null }).success).toBe(false);
+    expect(clientMessageSchema.safeParse({ type: 'request_speech_hint', reqId: 'x'.repeat(65), tone: null }).success).toBe(false);
+  });
+});
