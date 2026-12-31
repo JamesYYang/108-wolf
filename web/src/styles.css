@@ -330,3 +330,16 @@ body.in-game { overflow: hidden; }
 
 .rules-body { min-height: 0; padding-bottom: 12px; }
 .rules-header, .rules-modal .modal-actions { flex-shrink: 0; }
+
+/* AI 参考发言 ghost 提示 */
+.speech-input-wrap { position: relative; width: 100%; }
+.speech-input-wrap .textarea-input { display: block; line-height: 1.5; }
+.speech-ghost {
+  position: absolute; inset: 0; z-index: 1; pointer-events: none;
+  padding: 10px 12px; border: 1px solid transparent; font-size: 15px; line-height: 1.5;
+  white-space: pre-wrap; overflow-wrap: break-word; overflow: hidden;
+  color: rgba(185, 167, 138, 0.62);
+}
+.theme-day .speech-ghost { color: rgba(122, 99, 68, 0.62); }
+.speech-hint-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; font-size: 12px; }
+

@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type CSSProperties, type UIEvent } from 'react';
-import { getHeroById } from '@wolf/shared';
-import type { PlayerAction, PlayerView } from '@wolf/shared';
+import { useEffect, useRef, useState, type CSSProperties, type UIEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { getHeroById, computeSpeechHintTurnKey, isHumanSpeechHintTurn, shouldAcceptHintTab } from '@wolf/shared';
+import type { PlayerAction, PlayerView, SpeechHintTone } from '@wolf/shared';
 import type { ClientGameState } from '../state/store';
 import { ROLE_LABELS, PHASE_LABELS, roleHint, phaseHint, heroLabel } from '../labels';
 import { HeroAvatar } from './HeroAvatar';
@@ -11,6 +11,7 @@ export interface GameScreenProps {
   onAction: (action: PlayerAction) => void;
   onChat: (text: string) => void;
   onAskJudge: (question: string) => void;
+  onRequestSpeechHint: (reqId: string, tone: SpeechHintTone | null) => void;
   onRestart: () => void;
   onLeave: () => void;
 }
@@ -42,10 +43,13 @@ function useCountdown(deadlineTs: number | null, view: PlayerView | null): { sec
   };
 }
 
-export function GameScreen({ state, onAction, onChat, onAskJudge, onRestart, onLeave }: GameScreenProps) {
+export function GameScreen({ state, onAction, onChat, onAskJudge, onRequestSpeechHint, onRestart, onLeave }: GameScreenProps) {
   const view = state.view;
   const [selectedSeat, setSelectedSeat] = useState<number | null>(null);
   const [speechText, setSpeechText] = useState('');
+  const [hintReq, setHintReq] = useState<{ reqId: string; turnKey: string; timedOut: boolean } | null>(null);
+  const autoHintTurnRef = useRef<string | null>(null);
+  const ghostRef = useRef<HTMLDivElement | null>(null);
   const [chatText, setChatText] = useState('');
   const [wolfChatText, setWolfChatText] = useState('');
   const [judgeQuestion, setJudgeQuestion] = useState('');
@@ -63,6 +67,64 @@ export function GameScreen({ state, onAction, onChat, onAskJudge, onRestart, onL
     setSelectedSeat(null);
     setSpeechText('');
   }, [phase, day]);
+
+  const hintTurnActive = isHumanSpeechHintTurn(view ?? null);
+  const hintTurnKey = view ? computeSpeechHintTurnKey(view) : '';
+  const activeHintText =
+    hintTurnActive &&
+    hintReq &&
+    hintReq.turnKey === hintTurnKey &&
+    state.speechHint &&
+    state.speechHint.turnKey === hintTurnKey &&
+    state.speechHint.reqId === hintReq.reqId
+      ? state.speechHint.text
+      : '';
+  const hintLoading = Boolean(hintReq && hintReq.turnKey === hintTurnKey && !hintReq.timedOut && !activeHintText);
+
+  // 轮到本人发言时自动请求一次参考草稿
+  useEffect(() => {
+    if (!hintTurnActive || !hintTurnKey) return;
+    if (autoHintTurnRef.current === hintTurnKey) return;
+    autoHintTurnRef.current = hintTurnKey;
+    const reqId = makeHintReqId();
+    setHintReq({ reqId, turnKey: hintTurnKey, timedOut: false });
+    onRequestSpeechHint(reqId, null);
+  }, [hintTurnActive, hintTurnKey, onRequestSpeechHint]);
+
+  // 15 秒无响应结束 loading（超时后可手动换一条重试）
+  useEffect(() => {
+    if (!hintReq || hintReq.timedOut) return;
+    const reqId = hintReq.reqId;
+    const timer = setTimeout(() => {
+      setHintReq(cur => (cur && cur.reqId === reqId ? { ...cur, timedOut: true } : cur));
+    }, 15000);
+    return () => clearTimeout(timer);
+  }, [hintReq]);
+
+  function makeHintReqId(): string {
+    return 'h_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+  }
+
+  function triggerSpeechHint(tone: SpeechHintTone | null) {
+    if (!hintTurnActive || !hintTurnKey) return;
+    const reqId = makeHintReqId();
+    setHintReq({ reqId, turnKey: hintTurnKey, timedOut: false });
+    onRequestSpeechHint(reqId, tone);
+  }
+
+  function handleSpeechKeyDown(e: ReactKeyboardEvent<HTMLTextAreaElement>) {
+    if (!activeHintText) return;
+    if (!shouldAcceptHintTab({
+      key: e.key,
+      shiftKey: e.shiftKey,
+      isComposing: e.nativeEvent.isComposing,
+      keyCode: e.keyCode,
+      speechText,
+      hasHint: true,
+    })) return;
+    e.preventDefault();
+    setSpeechText(activeHintText);
+  }
 
   useEffect(() => {
     setLocalPending(false);
@@ -172,6 +234,7 @@ export function GameScreen({ state, onAction, onChat, onAskJudge, onRestart, onL
     if (!t) return;
     sendFormalAction({ type: 'speech_submit', text: t });
     setSpeechText('');
+    setHintReq(null);
   }
 
   const myWolfVote = view.me.wolfVotes ? view.me.wolfVotes[view.seatId] : undefined;
@@ -391,16 +454,42 @@ export function GameScreen({ state, onAction, onChat, onAskJudge, onRestart, onL
               <>
                 {view.currentSpeakerSeat === view.seatId && (
                   <>
-                    <textarea
-                      className="textarea-input"
-                      maxLength={500}
-                      placeholder={
-                        view.phase === 'LAST_WORDS' ? '写下你的遗言……' :
-                        view.phase === 'PK_SPEECH' ? '上台 PK，说服大家别投你……' : '发表你的正式观点（可跳身份、报验人、盘逻辑）……'
-                      }
-                      value={speechText}
-                      onChange={e => setSpeechText(e.target.value)}
-                    />
+                    <div className="speech-input-wrap">
+                      {!speechText && (activeHintText || hintLoading) && (
+                        <div className="speech-ghost" aria-hidden="true" ref={ghostRef}>{activeHintText || 'AI 参考起草中…'}</div>
+                      )}
+                      <textarea
+                        className="textarea-input"
+                        maxLength={500}
+                        placeholder={
+                          (!speechText && (activeHintText || hintLoading)) ? '' :
+                          view.phase === 'LAST_WORDS' ? '写下你的遗言……' :
+                          view.phase === 'PK_SPEECH' ? '上台 PK，说服大家别投你……' : '发表你的正式观点（可跳身份、报验人、盘逻辑）……'
+                        }
+                        value={speechText}
+                        onChange={e => setSpeechText(e.target.value)}
+                        onKeyDown={handleSpeechKeyDown}
+                        onScroll={e => {
+                          if (ghostRef.current) ghostRef.current.scrollTop = e.currentTarget.scrollTop;
+                        }}
+                      />
+                    </div>
+                    {(activeHintText || hintReq?.turnKey === hintTurnKey) && (
+                      <div className="speech-hint-bar">
+                        {hintLoading && <span className="seat-sub">AI 参考起草中…</span>}
+                        {!hintLoading && activeHintText && !speechText && <span className="seat-sub">按 Tab 填入参考</span>}
+                        {!hintLoading && activeHintText && speechText && (
+                          <button type="button" className="btn btn-sm" onClick={() => setSpeechText(activeHintText)}>用 AI 参考替换输入框</button>
+                        )}
+                        <button type="button" className="btn btn-sm" disabled={hintLoading} onClick={() => triggerSpeechHint(null)}>换一条</button>
+                        {(view.me.role === 'wolf'
+                          ? ([['hantiao', '悍跳'], ['biaoshui', '表水']] as [SpeechHintTone, string][])
+                          : ([['strong', '强硬找狼'], ['lowkey', '低调观察']] as [SpeechHintTone, string][])
+                        ).map(([tone, label]) => (
+                          <button key={tone} type="button" className="btn btn-sm" disabled={hintLoading} onClick={() => triggerSpeechHint(tone)}>{label}</button>
+                        ))}
+                      </div>
+                    )}
                     <div className="action-row">
                       <button className="btn btn-primary" disabled={!speechText.trim() || localPending} onClick={submitSpeech}>
                         {view.phase === 'LAST_WORDS' ? '发表遗言' : view.phase === 'PK_SPEECH' ? '发表 PK 陈述' : '发表正式发言'}

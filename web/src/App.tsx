@@ -80,6 +80,7 @@ export function App() {
           onAction={action => send({ type: 'action', action })}
           onChat={text => send({ type: 'chat', text })}
           onAskJudge={question => send({ type: 'ask_judge', question })}
+          onRequestSpeechHint={(reqId, tone) => send({ type: 'request_speech_hint', reqId, tone })}
           onRestart={() => send({ type: 'restart_to_lobby' })}
           onLeave={leaveToHome}
         />
