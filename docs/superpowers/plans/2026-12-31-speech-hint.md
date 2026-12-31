@@ -360,7 +360,7 @@ git commit -m "feat(ai): PlayerAgent 新增真人参考发言草稿生成 speech
 
 ```ts
 import { describe, it, expect } from 'vitest';
-import type { PlayerAction, PlayerView, ServerMessage, SpeechHintTone } from '@wolf/shared';
+import type { PlayerAction, PlayerView, ServerMessage } from '@wolf/shared';
 import { FakeLLMClient } from '../src/ai/fakeLLM';
 import type { LLMRequest } from '../src/ai/llmGateway';
 import { GameSession } from '../src/session/gameSession';
@@ -431,26 +431,6 @@ async function waitFor(cond: () => boolean, ms = 3000): Promise<void> {
     if (Date.now() - t0 > ms) throw new Error('waitFor 超时');
     await new Promise(r => setTimeout(r, 20));
   }
-}
-
-async function reachHumanSpeaker() {
-  const table = makeHumanTable();
-  await waitFor(() => {
-    for (const p of table.pids) {
-      const vs = table.inbox.get(p)!.filter(m => m.type === 'view') as Extract<ServerMessage, { type: 'view' }>[];
-      const last = vs[vs.length - 1]?.view;
-      if (last && (last.phase === 'DAY_SPEECH' || last.phase === 'PK_SPEECH' || last.phase === 'LAST_WORDS') && last.currentSpeakerSeat === last.seatId) return true;
-    }
-    return false;
-  });
-  const speakerPid = table.pids.find(p => {
-    const vs = table.inbox.get(p)!.filter(m => m.type === 'view') as Extract<ServerMessage, { type: 'view' }>[];
-    const last = vs[vs.length - 1]?.view;
-    return Boolean(last && (last.phase === 'DAY_SPEECH' || last.phase === 'PK_SPEECH' || last.phase === 'LAST_WORDS') && last.currentSpeakerSeat === last.seatId);
-  })!;
-  table.session.dispose();
-  // 返回未 dispose 的新局用于正式测试：直接在调用处重新构造更直观
-  return speakerPid;
 }
 
 async function setupAtSpeakerTurn(responder?: (req: LLMRequest) => string | Promise<string>) {
@@ -543,8 +523,6 @@ describe('GameSession AI 参考发言 requestSpeechHint', () => {
   });
 });
 ```
-
-注意：上面代码块里 `reachHumanSpeaker` 是多余的草稿辅助函数——**实际写入文件时请删掉 `reachHumanSpeaker` 函数（只保留 `setupAtSpeakerTurn`）**，同时删掉未使用的 `SpeechHintTone` import（若 TS noUnusedLocals 未开也不影响，但保持干净）。
 
 - [ ] **Step 2: 跑测试确认失败**
 
@@ -778,8 +756,8 @@ Expected: FAIL（`s.speechHint` 为 undefined）
 4. `applyLocalReset` 已返回 `{ ...initialClientState, connected: state.connected }`，会自动带上 `speechHint: null`，无需改。
 5. `room_state` 分支：`backToLobby` 时清空 `speechHint: backToLobby ? null : state.speechHint,`（加在 `view: backToLobby ? null : state.view,` 下方）。
 6. `view` 分支：在返回对象前计算：
-   `const speechHint = state.speechHint && computeSpeechHintTurnKey(state.view ?? msg.view) === computeSpeechHintTurnKey(msg.view) && state.speechHint.turnKey === computeSpeechHintTurnKey(msg.view) ? state.speechHint : null;`
-   （更简洁且正确的写法：直接比对 `state.speechHint && state.speechHint.turnKey === computeSpeechHintTurnKey(msg.view) && isHumanSpeechHintTurn(msg.view)` ——**采用这行简洁版**：`const speechHint = state.speechHint && state.speechHint.turnKey === computeSpeechHintTurnKey(msg.view) && isHumanSpeechHintTurn(msg.view) ? state.speechHint : null;`，放进返回对象 `view: msg.view,` 下方。）
+   `const speechHint = state.speechHint && state.speechHint.turnKey === computeSpeechHintTurnKey(msg.view) && isHumanSpeechHintTurn(msg.view) ? state.speechHint : null;`
+   并在返回对象 `view: msg.view,` 下方加一行：`speechHint,`
 7. `switch (msg.type)` 中新增一个 case（放在 `case 'game_over':` 之前即可）：
 
 ```ts
@@ -838,7 +816,6 @@ import type { PlayerAction, PlayerView, SpeechHintTone } from '@wolf/shared';
   const [hintReq, setHintReq] = useState<{ reqId: string; turnKey: string; timedOut: boolean } | null>(null);
   const autoHintTurnRef = useRef<string | null>(null);
   const ghostRef = useRef<HTMLDivElement | null>(null);
-  const speechAreaRef = useRef<HTMLTextAreaElement | null>(null);
 ```
 
 5. 在现有 `useEffect(() => { setSelectedSeat(null); setSpeechText(''); }, [phase, day]);` 后面新增派生与 effect：
@@ -862,7 +839,7 @@ import type { PlayerAction, PlayerView, SpeechHintTone } from '@wolf/shared';
     if (!hintTurnActive || !hintTurnKey) return;
     if (autoHintTurnRef.current === hintTurnKey) return;
     autoHintTurnRef.current = hintTurnKey;
-    const reqId = 'h_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+    const reqId = makeHintReqId();
     setHintReq({ reqId, turnKey: hintTurnKey, timedOut: false });
     onRequestSpeechHint(reqId, null);
   }, [hintTurnActive, hintTurnKey, onRequestSpeechHint]);
@@ -933,7 +910,6 @@ import type { PlayerAction, PlayerView, SpeechHintTone } from '@wolf/shared';
                         <div className="speech-ghost" aria-hidden="true" ref={ghostRef}>{activeHintText || 'AI 参考起草中…'}</div>
                       )}
                       <textarea
-                        ref={speechAreaRef}
                         className="textarea-input"
                         maxLength={500}
                         placeholder={
@@ -949,7 +925,7 @@ import type { PlayerAction, PlayerView, SpeechHintTone } from '@wolf/shared';
                         }}
                       />
                     </div>
-                    {(activeHintText || hintLoading || (state.speechHint && hintTurnKey && state.speechHint.turnKey !== hintTurnKey)) && (
+                    {(activeHintText || hintReq?.turnKey === hintTurnKey) && (
                       <div className="speech-hint-bar">
                         {hintLoading && <span className="seat-sub">AI 参考起草中…</span>}
                         {!hintLoading && activeHintText && !speechText && <span className="seat-sub">按 Tab 填入参考</span>}
@@ -966,8 +942,6 @@ import type { PlayerAction, PlayerView, SpeechHintTone } from '@wolf/shared';
                       </div>
                     )}
 ```
-
-修正上面那段条件渲染：里面 `state.speechHint.turnKey !== hintTurnKey` 分支没有意义，直接简化为只在有草稿/在加载/超时过显示操作条——**将上面外层的 `{(activeHintText || ...) && (` 条件替换为 `{(activeHintText || hintReq?.turnKey === hintTurnKey) && (`**，其余内容保持不变（这样超时未收到结果时 `hintReq` 存在，也能点「换一条」重试）。
 
 另外把 `submitSpeech()` 函数体里 `setSpeechText('');` 后面加一行 `setHintReq(null);`（防止提交后同 phase 短暂残留 loading 状态）。
 
